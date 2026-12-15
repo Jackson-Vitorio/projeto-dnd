@@ -1,0 +1,177 @@
+type PanelKey = "player" | "rules" | "dm" | "references" | "utilities" | "settings"
+
+export type PanelKeyType = PanelKey
+
+export type RadialItem = {
+  key: string
+  label: string
+  icon: string
+  path?: string
+  search?: string
+}
+
+export type PanelDef = { title: string; icon: string; items: RadialItem[] }
+
+export const PANELS: Record<PanelKey, PanelDef> = {
+  player: {
+    title: "Jogador",
+    icon: "Users",
+    items: [
+      { key: "classes", label: "Classes", icon: "HatWizard", path: "/classes" },
+      { key: "races", label: "Espécies", icon: "Users", path: "/races" },
+      { key: "backgrounds", label: "Antecedentes", icon: "Portrait", path: "/backgrounds" },
+      { key: "feats", label: "Talentos", icon: "Award", search: "talentos" },
+      { key: "optionalfeatures", label: "Opções & Recursos", icon: "Dice", search: "opções" },
+      { key: "charcreation", label: "Criação de Personagem", icon: "Dice", path: "/characters/create" },
+      { key: "items", label: "Itens", icon: "HelmetBattle", path: "/items" },
+      { key: "spells", label: "Magias", icon: "BookSpells", path: "/spells" },
+      { key: "statgen", label: "Fichas de Personagem", icon: "UsersRound", path: "/characters" },
+      { key: "lifegen", label: "Isto é a Sua Vida", icon: "Seedling", search: "vida" },
+      { key: "names", label: "Nomes", icon: "Signature", search: "nomes" },
+    ],
+  },
+  rules: {
+    title: "Regras",
+    icon: "Book",
+    items: [
+      { key: "variantrules", label: "Glossário de Regras", icon: "InfoSquare", path: "/variantrules" },
+      { key: "tables", label: "Tabelas", icon: "Table", search: "tabelas" },
+      { key: "books", label: "Livros", icon: "Books", search: "livros" },
+      { key: "adventures", label: "Aventuras", icon: "Dungeon", search: "aventuras" },
+      { key: "quickreference", label: "Referência Rápida", icon: "Bolt", search: "referência rápida" },
+      { key: "conditions", label: "Condições & Doenças", icon: "SkullCrossbones", path: "/conditionsdiseases" },
+    ],
+  },
+  dm: {
+    title: "Mestre da Masmorra",
+    icon: "Dragon",
+    items: [
+      { key: "dmscreen", label: "Tela do DM", icon: "Map", search: "tela do dm" },
+      { key: "bestiary", label: "Bestiário", icon: "Dragon", path: "/bestiary" },
+      { key: "crcalc", label: "Calculadora de CR", icon: "Abacus", search: "cr" },
+      { key: "encounter", label: "Gerador de Encontros", icon: "Crosshairs", search: "encontros" },
+      { key: "loot", label: "Gerador de Loot", icon: "TreasureChest", search: "loot" },
+      { key: "maps", label: "Mapas", icon: "MapMarkedAlt", search: "mapas" },
+      { key: "cults", label: "Cultos & Bênçãos", icon: "Dharmachakra", search: "cultos" },
+      { key: "objects", label: "Objetos", icon: "Cube", search: "objetos" },
+      { key: "traps", label: "Armadilhas & Perigos", icon: "ExclamationTriangle", search: "armadilhas" },
+    ],
+  },
+  references: {
+    title: "Referências",
+    icon: "BookOpen",
+    items: [
+      { key: "actions", label: "Ações", icon: "HandFist", path: "/actions" },
+      { key: "bastions", label: "Bastiões", icon: "ChessRook", search: "bastiões" },
+      { key: "decks", label: "Baralhos", icon: "IdCard", search: "baralhos" },
+      { key: "deities", label: "Divindades", icon: "StarOfDavid", path: "/deities" },
+      { key: "languages", label: "Idiomas", icon: "Language", path: "/languages" },
+      { key: "rewards", label: "Dons & Recompensas", icon: "Gift", search: "dons" },
+      { key: "psionics", label: "Psíônicos", icon: "Brain", search: "psíonics" },
+      { key: "vehicles", label: "Veículos", icon: "Ship", search: "veículos" },
+      { key: "recipes", label: "Receitas", icon: "Utensils", search: "receitas" },
+    ],
+  },
+  utilities: {
+    title: "Ferramentas",
+    icon: "Wrench",
+    items: [
+      { key: "search", label: "Buscar", icon: "Search", path: "/search" },
+      { key: "blocklist", label: "Bloqueio de Conteúdo", icon: "Ban", search: "bloqueio" },
+      { key: "prerelease", label: "Pré-Lançamento", icon: "Flask", search: "pré-lançamento" },
+      { key: "homebrew", label: "Homebrew", icon: "Hammer", search: "homebrew" },
+      { key: "makebrew", label: "Construtor de Homebrew", icon: "Hammer", search: "construtor homebrew" },
+      { key: "makecards", label: "Construtor de Cartas", icon: "IdCard", search: "cartas" },
+      { key: "converter", label: "Conversor de Texto", icon: "FileImport", search: "conversor" },
+      { key: "init", label: "Visão do Jogador (Iniciativa)", icon: "Stopwatch", search: "iniciativa" },
+      { key: "renderdemo", label: "Demonstração do Renderizador", icon: "Image", search: "renderizador" },
+      { key: "plutonium", label: "Plutonium (Foundry)", icon: "Cubes", search: "plutonium" },
+      { key: "changelog", label: "Registro de Alterações", icon: "History", search: "changelog" },
+    ],
+  },
+  settings: {
+    title: "Configurações",
+    icon: "Cog",
+    items: [
+      { key: "preferences", label: "Preferências", icon: "SlidersH", search: "preferências" },
+      { key: "save-state", label: "Salvar Estado", icon: "Save", search: "salvar" },
+      { key: "load-state", label: "Carregar Estado", icon: "FolderOpen", search: "carregar" },
+      { key: "add-app", label: "Adicionar como App", icon: "MobileAlt", search: "instalar" },
+      { key: "preload", label: "Pré-Carregar Dados", icon: "CloudDownloadAlt", search: "pré-carregar" },
+      { key: "reset-cache", label: "Redefinir Dados Pré-Carregados", icon: "Broom", search: "redefinir" },
+      { key: "privacy", label: "Política de Privacidade", icon: "ShieldAlt", search: "privacidade" },
+    ],
+  },
+}
+
+export const RADIAL_ITEMS: RadialItem[] = [
+  { key: "player", label: "Jogador", icon: "Users", path: "/classes" },
+  { key: "rules", label: "Regras", icon: "Book", path: "/variantrules" },
+  { key: "dm", label: "Mestre", icon: "ShieldAlert", path: "/bestiary" },
+  { key: "references", label: "Referências", icon: "BookOpen", path: "/actions" },
+  { key: "utilities", label: "Ferramentas", icon: "Wrench", path: "/search" },
+  { key: "settings", label: "Configurações", icon: "Cog", path: "/settings" },
+]
+
+export const ICON_NAMES: Record<string, string> = {
+  Users: "Users",
+  Book: "Book",
+  ShieldAlert: "ShieldAlert",
+  BookOpen: "BookOpen",
+  Wrench: "Wrench",
+  Cog: "Cog",
+  Dice1: "Dice1",
+  X: "X",
+  ArrowLeft: "ArrowLeft",
+  Shield: "Shield",
+  UsersRound: "UsersRound",
+  Wand2: "Wand2",
+  HatWizard: "HatWizard",
+  Portrait: "Portrait",
+  Award: "Award",
+  Dice: "Dice",
+  HelmetBattle: "HelmetBattle",
+  BookSpells: "BookSpells",
+  Seedling: "Seedling",
+  Signature: "Signature",
+  InfoSquare: "InfoSquare",
+  Table: "Table",
+  Books: "Books",
+  Dungeon: "Dungeon",
+  Bolt: "Bolt",
+  SkullCrossbones: "SkullCrossbones",
+  Map: "Map",
+  Dragon: "Dragon",
+  Abacus: "Abacus",
+  Crosshairs: "Crosshairs",
+  TreasureChest: "TreasureChest",
+  MapMarkedAlt: "MapMarkedAlt",
+  Dharmachakra: "Dharmachakra",
+  Cube: "Cube",
+  ExclamationTriangle: "ExclamationTriangle",
+  HandFist: "HandFist",
+  ChessRook: "ChessRook",
+  IdCard: "IdCard",
+  StarOfDavid: "StarOfDavid",
+  Language: "Language",
+  Gift: "Gift",
+  Brain: "Brain",
+  Ship: "Ship",
+  Utensils: "Utensils",
+  Search: "Search",
+  Ban: "Ban",
+  Flask: "Flask",
+  Hammer: "Hammer",
+  FileImport: "FileImport",
+  Stopwatch: "Stopwatch",
+  Image: "Image",
+  Cubes: "Cubes",
+  History: "History",
+  ShieldAlt: "ShieldAlt",
+  SlidersH: "SlidersH",
+  Save: "Save",
+  FolderOpen: "FolderOpen",
+  MobileAlt: "MobileAlt",
+  CloudDownloadAlt: "CloudDownloadAlt",
+  Broom: "Broom",
+}

@@ -18,9 +18,33 @@ __pycache__/
 *.pyc
 
 # Diretórios de build Capacitor/Android
-5etools-src-translation-main/web/
 5etools-src-translation-main/android/
 5etools-src-translation-main/node_modules/
 
 # Arquivos de configuração sensíveis
 5etools-src-translation-main/android/keystore.properties
+
+# =============================================================================
+# App D&D (React + Capacitor) — app/
+# Ignora apenas artefatos de build/dependências; o código-fonte (src, public,
+# package.json, tsconfig, vite, android nativo, etc.) é versionado.
+# =============================================================================
+app/node_modules/
+app/dist/
+app/dist-ssr/
+app/.gradle/
+app/android/.gradle/
+app/android/app/build/
+app/android/build/
+app/android/capacitor-cordova-android-plugins/
+app/android/app/src/main/assets/public/
+app/android/app/src/main/assets/capacitor.config.json
+app/android/app/src/main/assets/capacitor.plugins.json
+app/android/app/src/main/res/xml/config.xml
+app/*.local
+app/*.log
+app/bun.lockb
+
+# Build APK/keystore da raiz (já coberto acima, mantido por clareza)
+*.apk
+*.keystore

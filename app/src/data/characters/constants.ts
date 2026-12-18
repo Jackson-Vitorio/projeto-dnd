@@ -66,16 +66,16 @@ export const SUBCLASS_LEVELS = {
 	Artificer: 3,
 	Barbarian: 3,
 	Bard: 3,
-	Cleric: 1,
-	Druid: 2,
+	Cleric: 3,
+	Druid: 3,
 	Fighter: 3,
 	Monk: 3,
 	Paladin: 3,
 	Ranger: 3,
 	Rogue: 3,
-	Sorcerer: 1,
-	Warlock: 1,
-	Wizard: 2,
+	Sorcerer: 3,
+	Warlock: 3,
+	Wizard: 3,
 };
 
 export const CLASS_SKILLS: Record<string, { count: number; skills: string[] }> = {

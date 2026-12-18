@@ -32,9 +32,8 @@ const MENU: { label: string; icon: LucideIcon; links: Entry[] }[] = [
     label: "Mestre", icon: FlameIcon, links: [
       ["Bestiário", "/bestiary", ShieldAlert],
       ["Encontros", "/encounters", FlameIcon],
-      // Tesouros e Mapas - rotas não implementadas
-      ["Tesouros", null, Shield],
-      ["Mapas", null, BookOpen],
+      ["Tesouros", "/treasures", Shield],
+      ["Mapas", "/maps", BookOpen],
     ],
   },
   {
@@ -42,25 +41,23 @@ const MENU: { label: string; icon: LucideIcon; links: Entry[] }[] = [
       ["Magias", "/spells", Sparkles],
       ["Itens", "/items", Shield],
       ["Busca", "/search", Search],
-      ["Gerador de Nomes", "/names", Dice5],
+      ["Gerador", "/names", Dice5],
     ],
   },
   {
     label: "Ferramentas", icon: Sword, links: [
       ["Gerador de Nomes", "/names", Dice5],
       ["Busca Global", "/search", Search],
-      // Calculadora e Iniciativa - rotas não implementadas
-      ["Calculadora", null, Shield],
-      ["Iniciativa", null, ShieldAlert],
+      ["Calculadora", "/calc", Shield],
+      ["Iniciativa", "/initiative", ShieldAlert],
     ],
   },
   {
     label: "Configurações", icon: ShieldCheck, links: [
-      // Configurações - rota não implementada
-      ["Tema", null, ShieldCheck],
-      ["Idioma", null, BookIcon],
-      ["Dados", null, Dice5],
-      ["Sobre", null, Shield],
+      ["Tema", "/settings", ShieldCheck],
+      ["Idioma", "/settings", BookIcon],
+      ["Dados", "/settings", Dice5],
+      ["Sobre", "/settings", Shield],
     ],
   },
 ]

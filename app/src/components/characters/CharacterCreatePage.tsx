@@ -4,11 +4,10 @@ import { CharactersStore } from "@/data/characters/store"
 import {
   ABILITY_ABVS, ABILITY_SHORT, CLASS_HIT_DICE, CLASS_SKILLS, SKILL_KEY_TO_PT, STANDARD_ARRAY,
   POINT_BUY_COSTS, POINT_BUY_BUDGET, calcMod, rollAbilityScoreDropLowest, createDefaultCharacter,
-  SUBCLASS_LEVELS,
 } from "@/data/characters/constants"
 import {
   abilityOptions, backgroundSkills, entryText, hitPoints, keyOf, languagesOf, loadBackgrounds, loadClasses,
-  loadRaces, raceSpeed, useLoad, parseStartingEquipment,
+  loadRaces, raceSpeed, useLoad,
 } from "@/data/characters/compendium"
 import { Button } from "@/components/ui/button"
 
@@ -47,16 +46,12 @@ function PickerGrouped({ label, list, value, onPick }: { label: string; list: An
   const groups = groupByBase(list)
   const [showSources, setShowSources] = useState<string | null>(null)
 
-  // O select usa sempre o nome base como value, para casar com as options.
-  const selectedName = value ? value.name : ""
-
   return (
     <Field label={label}>
-      <select className={FIELD} value={selectedName} onChange={(e) => {
+      <select className={FIELD} value={value ? `${value.name} | ${value.source || '?'}` : ""} onChange={(e) => {
         const key = e.target.value
-        if (!key) { onPick(null); setShowSources(null); return }
         const g = groups.find((g) => g.base === key)
-        if (!g) { onPick(null); setShowSources(null); return }
+        if (!g) { onPick(null); return }
         if (g.items.length === 1) { onPick(g.items[0]); setShowSources(null) }
         else { setShowSources(g.base) }
       }}>
@@ -123,26 +118,18 @@ export function CharacterCreatePage() {
     const scores = Object.fromEntries(ABILITY_ABVS.map((a) => [a, base(a)]))
     const rawScores = Object.fromEntries(ABILITY_ABVS.map((a) => [a, bonus(a)]))
     const hp = hitPoints(cls!.name as keyof typeof CLASS_HIT_DICE, 1, scores.con + rawScores.con)
-    
-    // Parse starting equipment from class
-    const startingEq = parseStartingEquipment(cls, background || null)
-    
     const char = CharactersStore.save({
       ...createDefaultCharacter(),
       name: name.trim(), playerName, alignment, race,
       className: cls!.name, classSource: cls!.source, subclass: subclass?.name || null, subclassSource: subclass?.source || null,
-      background: background || null, backgroundSource: background?.source || null,
+      background: background?.name || null, backgroundSource: background?.source || null,
       scores, rawScores,
       extraChoices,
       speed: raceSpeed(race),
       hp: { max: hp, current: hp, temp: 0 },
       proficiencies: [...new Set([...chosen, ...fromBg])],
       languages: languagesOf(race, background),
-      armor: startingEq.armor,
-      shield: startingEq.shield,
-      weapons: startingEq.weapons,
-      items: startingEq.items,
-      currency: startingEq.currency,
+      inventory: [],
     })
     navigate(`/characters/${char.id}`)
   }
@@ -205,55 +192,9 @@ export function CharacterCreatePage() {
             </Button>
           ))}
         </div>
-        {method === "standard" && (
-          <div className="space-y-2">
-            <p className="text-xs text-muted">Arraste/atribua os valores do array padrão ({STANDARD_ARRAY.join(", ")}) aos atributos:</p>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {ABILITY_ABVS.map((a) => (
-                <div key={a} className="border border-white/10 rounded-lg p-2 text-center space-y-1">
-                  <div className="text-xs text-muted">{short(a)}</div>
-                  <div className="font-mono text-xl font-bold">{assigned[a] === null ? "—" : pool[assigned[a]!]}</div>
-                  <select className={FIELD} value={assigned[a] ?? ""} onChange={(e) => {
-                    const idx = Number(e.target.value)
-                    setAssigned({ ...assigned, [a]: idx })
-                  }}>
-                    <option value="">{"—"}</option>
-                    {pool.map((v, i) => (
-                      <option key={i} value={String(i)} disabled={ABILITY_ABVS.some((x) => x !== a && assigned[x] === i)}>{v}</option>
-                    ))}
-                  </select>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
         {method === "pointbuy" && <p className="text-sm text-muted">Pontos restantes: {POINT_BUY_BUDGET - spent}</p>}
         {method === "roll" && (
-          <>
-            <Button onClick={() => { setRolls([1, 2, 3, 4, 5, 6].map(rollAbilityScoreDropLowest)); setAssigned(NONE) }}>Rolar 4d6 (descarta o menor)</Button>
-            {rolls.length > 0 && (
-              <div className="mt-2 space-y-2">
-                <p className="text-xs text-muted">Rolagens: {rolls.map((r, i) => `${i + 1}º: ${r}`).join("  |  ")}</p>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {ABILITY_ABVS.map((a) => (
-                    <div key={a} className="border border-white/10 rounded-lg p-2 text-center space-y-1">
-                      <div className="text-xs text-muted">{short(a)}</div>
-                      <div className="font-mono text-xl font-bold">{assigned[a] === null ? "—" : rolls[assigned[a]!]}</div>
-                      <select className={FIELD} value={assigned[a] ?? ""} onChange={(e) => {
-                        const idx = Number(e.target.value)
-                        setAssigned({ ...assigned, [a]: idx })
-                      }}>
-                        <option value="">{"—"}</option>
-                        {rolls.map((v, i) => (
-                          <option key={i} value={String(i)} disabled={ABILITY_ABVS.some((x) => x !== a && assigned[x] === i)}>{v}</option>
-                        ))}
-                      </select>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </>
+          <Button onClick={() => { setRolls([1, 2, 3, 4, 5, 6].map(rollAbilityScoreDropLowest)); setAssigned(NONE) }}>Rolar 4d6 (descarta o menor)</Button>
         )}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           {ABILITY_ABVS.map((a) => {
@@ -295,44 +236,36 @@ export function CharacterCreatePage() {
         {fromBg.length > 0 && <p className="text-xs text-muted">Do antecedente: {fromBg.map((s) => SKILL_KEY_TO_PT[s]).join(", ")}</p>}
       </div>)}
 
-            {step === 6 && (
-        <div className="space-y-3">
-          <p className="text-sm text-muted">Escolhas especiais da classe (nível 1):</p>
-          <div className="space-y-2">
-            {cls?.subclasses && cls.subclasses.length > 0 ? (
-              <div>
-                {SUBCLASS_LEVELS[cls.name as keyof typeof SUBCLASS_LEVELS] === 1 ? (
-                  <>
-                    <Field label="Subclasse">
-                      <select className={FIELD} value={subclass?.name || ""} onChange={(e) => {
-                        const s = cls.subclasses.find((x: Any) => x.name === e.target.value)
-                        setSubclass(s || null)
-                      }}>
-                        <option value="">Selecione</option>
-                        {cls.subclasses.map((s: Any) => (
-                          <option key={keyOf(s)} value={s.name}>{s.name} <span className="text-xs text-muted">[{s.source || "?"}]</span></option>
-                        ))}
-                      </select>
-                    </Field>
-                    {subclass && <p className="text-xs text-muted">Características de subclasse: {(subclass.subclassFeatures || []).join(", ") || "—"}</p>}
-                  </>
-                ) : (
-                  <p className="text-xs text-muted">Subclasse desbloqueada no nível {SUBCLASS_LEVELS[cls.name as keyof typeof SUBCLASS_LEVELS]}. Escolha ao subir de nível na ficha.</p>
-                )}
-              </div>
-            ) : null}
-            {cls?.subclassOptions?.map((opt: Any, i: number) => (
-              <Field key={String(i)} label={String(opt.label)}>
-                <select className={FIELD} value={extraChoices[String(opt.key)] || ""} onChange={(e) => setExtraChoices({ ...extraChoices, [String(opt.key)]: e.target.value })} >
+      {step === 6 && (<div className="space-y-3">
+        <p className="text-sm text-muted">Escolhas especiais da classe (nível 1):</p>
+        <div className="space-y-2">
+          {(cls?.subclasses || []).length > 0 && (
+            <div>
+              <Field label="Subclasse">
+                <select className={FIELD} value={subclass?.name || ""} onChange={(e) => {
+                  const s = (cls?.subclasses || []).find((x: Any) => x.name === e.target.value)
+                  setSubclass(s || null)
+                }}>
                   <option value="">Selecione</option>
-                  {opt.options.map((o: any) => <option key={String(o)} value={String(o)}>{String(o)}</option>)}
+                  {(cls?.subclasses || []).map((s: Any) => (
+                    <option key={keyOf(s)} value={s.name}>{s.name} <span className="text-xs text-muted">[{s.source || "?"}]</span></option>
+                  ))}
                 </select>
               </Field>
-            ))}
-            {!cls?.subclasses?.length && !cls?.subclassOptions?.length && <p className="text-xs text-muted">Esta classe não tem escolhas extras no nível 1.</p>}
-          </div>
+              {subclass && <p className="text-xs text-muted">Características de subclasse: {(subclass.subclassFeatures || []).join(", ") || "—"}</p>}
+            </div>
+          )}
+          {cls?.subclassOptions?.map((opt: Any, i: number) => (
+            <Field key={String(i)} label={String(opt.label)}>
+              <select className={FIELD} value={extraChoices[String(opt.key)] || ""} onChange={(e) => setExtraChoices({ ...extraChoices, [String(opt.key)]: e.target.value })}>
+                <option value="">Selecione</option>
+                {opt.options.map((o: any) => <option key={String(o)} value={String(o)}>{String(o)}</option>)}
+              </select>
+            </Field>
+          ))}
+          {!cls?.subclasses?.length && !cls?.subclassOptions?.length && <p className="text-xs text-muted">Esta classe não tem escolhas extras no nível 1.</p>}
         </div>
-      )}
+      </div>)}
 
       {step === 7 && (<div className="space-y-2 text-sm text-fg">
         {[["Nome", name], ["Raça", race?.name], ["Classe", cls?.name], ["Antecedente", background?.name]].map(([l, v]) => (

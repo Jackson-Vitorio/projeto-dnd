@@ -32,12 +32,37 @@ function renderText(text: string): ReactNode {
     if (!match) return <span key={index}>{stripMarkup(chunk)}</span>
 
     const colors: Record<string, string> = {
-      damage: 'border-blue-500/30 bg-blue-900/30 text-blue-300',
+      damage: 'border-accent/30 bg-accent/10 text-accent',
       hit: 'border-green-500/30 bg-green-900/30 text-green-300',
       save: 'border-purple-500/30 bg-purple-900/30 text-purple-300',
     }
     return <span key={index} className={`mx-0.5 inline-block rounded border px-1.5 py-0.5 font-mono text-xs ${colors[match[1]]}`}>{match[2]}</span>
   })
+}
+
+function renderList(items: { type: string; name?: string; entry?: string; style?: string }[]): ReactNode {
+  return (
+    <ul className="list-disc list-inside space-y-1 text-muted">
+      {items.map((item, index) => (
+        <li key={index} className="whitespace-pre-line leading-7">
+          {item.name && <span className="font-semibold">{item.name}</span>}
+          {item.entry && <span>{renderText(item.entry)}</span>}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function renderEntry(entry: string | { type?: string; name?: string; entry?: string; items?: any[]; style?: string }): ReactNode {
+  if (typeof entry === 'string') return renderText(entry)
+
+  if (entry.type === 'list' && entry.items) {
+    return renderList(entry.items)
+  }
+
+  if (entry.entry) return renderText(entry.entry)
+
+  return null
 }
 
 export function DataDetailPage() {
@@ -106,8 +131,8 @@ export function DataDetailPage() {
           {item.url && <a href={item.url} target="_blank" rel="noopener noreferrer" className="btn btn-ghost" aria-label="Abrir fonte externa"><ExternalLink className="size-4" /></a>}
         </CardHeader>
         <CardContent className="space-y-4 text-muted">
-          {item.headerEntries?.map((entry, index) => <EntryBlock key={`header-${index}`} text={entry} />)}
-          {item.entries?.map((entry, index) => <EntryBlock key={`entry-${index}`} text={entry} />)}
+          {item.headerEntries?.map((entry, index) => <EntryBlock key={`header-${index}`} entry={entry} />)}
+          {item.entries?.map((entry, index) => <EntryBlock key={`entry-${index}`} entry={entry} />)}
         </CardContent>
       </Card>
 
@@ -118,8 +143,8 @@ export function DataDetailPage() {
   )
 }
 
-function EntryBlock({ text }: { text: string }) {
-  return <p className="whitespace-pre-line leading-7">{renderText(text)}</p>
+function EntryBlock({ entry }: { entry: string | { type?: string; name?: string; entry?: string; items?: any[]; style?: string } }) {
+  return <p className="whitespace-pre-line leading-7">{renderEntry(entry)}</p>
 }
 
 function NamedEntries({ title, entries }: { title: string; entries?: NamedEntry[] }) {
@@ -132,7 +157,7 @@ function NamedEntries({ title, entries }: { title: string; entries?: NamedEntry[
         {entries.map((entry, index) => (
           <section key={`${entry.name}-${index}`} className="rounded-lg border border-white/5 bg-white/5 p-4">
             <h2 className="mb-1 font-semibold">{entry.name}</h2>
-            {entry.entries?.map((text, textIndex) => <EntryBlock key={textIndex} text={text} />)}
+            {entry.entries?.map((text, textIndex) => <EntryBlock key={textIndex} entry={text} />)}
           </section>
         ))}
       </CardContent>

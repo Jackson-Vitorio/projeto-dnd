@@ -99,7 +99,7 @@ function SearchResults({ results }: { results: SearchResult[] }) {
 
 function SuggestedCategories() {
   const links = [
-    { to: '/spells', label: 'Magias', detail: 'Feitiçário completo', Icon: Wand2, color: 'text-blue-400' },
+    { to: '/spells', label: 'Magias', detail: 'Feitiçário completo', Icon: Wand2, color: 'text-accent' },
     { to: '/bestiary', label: 'Bestiário', detail: 'Monstros e criaturas', Icon: ShieldAlert, color: 'text-red-400' },
     { to: '/items', label: 'Itens', detail: 'Equipamentos e mágicos', Icon: ShieldAlert, color: 'text-yellow-400' },
   ]
@@ -118,7 +118,7 @@ function SuggestedCategories() {
 
 function getTypeColor(type: string): string {
   const colors: Record<string, string> = {
-    Magia: 'text-blue-400', Monstro: 'text-red-400', Item: 'text-yellow-400', Espécie: 'text-green-400',
+    Magia: 'text-accent', Monstro: 'text-red-400', Item: 'text-yellow-400', Espécie: 'text-green-400',
     Talento: 'text-orange-400', Antecedente: 'text-rose-400', Classe: 'text-purple-400',
     Condição: 'text-slate-400', Divindade: 'text-amber-400',
   }

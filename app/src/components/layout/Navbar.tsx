@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { Book, BookOpen, LayoutDashboard, Menu, Search, ShieldAlert, Users, Wrench, X, Cog } from 'lucide-react'
+import { Book, BookOpen, LayoutDashboard, Menu, Search, ShieldAlert, Users, Wrench, X } from 'lucide-react'
 import { DATASET_GROUPS } from '@/config/navigation'
 import { getDataSetMeta } from '@/utils/data'
 import { useAppStore } from '@/store/useAppStore'
@@ -13,7 +13,6 @@ const NAV_ITEMS = [
   { icon: ShieldAlert, label: 'Mestre', path: '/bestiary' },
   { icon: BookOpen, label: 'Referências', path: '/actions' },
   { icon: Wrench, label: 'Ferramentas', path: '/search' },
-  { icon: Cog, label: 'Configurações', path: '/settings' },
 ]
 
 export function Navbar() {

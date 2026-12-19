@@ -36,7 +36,7 @@ export function DeitiesPage() {
         const preview = stripMarkup(d.entries?.[0] || "")
         return [
           d.name.toLocaleLowerCase("pt-BR"),
-          d.source.toLocaleLowerCase("pt-BR"),
+          (d.source || "").toLocaleLowerCase("pt-BR"),
           preview.toLocaleLowerCase("pt-BR"),
         ].some((v) => v.includes(q))
       })

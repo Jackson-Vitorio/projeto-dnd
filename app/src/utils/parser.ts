@@ -5,6 +5,7 @@
 
 import type { BaseEntry } from "@/types"
 import { StrUtil } from "@/utils/strutil"
+import { formatAlignmentValue, formatCRValue, formatSizeValue } from "@/utils/monster"
 
 export class Parser {
   // ── Damage Types ──
@@ -77,25 +78,16 @@ export class Parser {
     return parts.join(", ")
   }
 
-  static formatCR(cr: number | string): string {
-    return String(cr)
+  static formatCR(cr: unknown): string {
+    return formatCRValue(cr)
   }
 
-  static formatSize(size: string | string[]): string {
-    const sizes = Array.isArray(size) ? size : [size]
-    const pt: Record<string, string> = {
-      T: "Pq", S: "P", M: "M", L: "G", H: "En", G: "Gg",
-    }
-    return sizes.map((s) => pt[s] || s).join(", ")
+  static formatSize(size: unknown): string {
+    return formatSizeValue(size)
   }
 
-  static formatAlignment(alignment: string[]): string {
-    const pt: Record<string, string> = {
-      LG: "LB", NG: "NB", CG: "CB",
-      LN: "LM", NN: "NM", CN: "CM",
-      LE: "LM", NE: "NM", CE: "CM", U: "ND",
-    }
-    return alignment.map((a) => pt[a] || a).join(", ")
+  static formatAlignment(alignment: unknown): string {
+    return formatAlignmentValue(alignment)
   }
 
   static mutateForFilters_damageVulnResImmune_player(ent: BaseEntry & Record<string, unknown>): string[] {

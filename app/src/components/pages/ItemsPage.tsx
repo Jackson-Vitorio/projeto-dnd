@@ -36,7 +36,7 @@ export function ItemsPage() {
         const preview = stripMarkup(i.entries?.[0] || "")
         return [
           i.name.toLocaleLowerCase("pt-BR"),
-          i.source.toLocaleLowerCase("pt-BR"),
+          (i.source || "").toLocaleLowerCase("pt-BR"),
           preview.toLocaleLowerCase("pt-BR"),
         ].some((v) => v.includes(q))
       })

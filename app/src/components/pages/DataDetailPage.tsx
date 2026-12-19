@@ -1,50 +1,108 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ChevronLeft, Copy, ExternalLink, Loader2, Share2 } from 'lucide-react'
 import type { BaseEntry } from '@/types'
 import { useDataSet } from '@/hooks/useDataSet'
 import { isDataSetName } from '@/utils/data'
-import { formatSource, stripMarkup } from '@/utils/format'
+import { formatSource } from '@/utils/format'
+import { formatAlignmentValue, formatCRValue, formatMonsterType, formatSizeValue } from '@/utils/monster'
+import { toPlainText, type EntryNode } from '@/utils/entries'
+import { EntryRenderer } from '@/components/data/EntryRenderer'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 
-interface DetailEntry extends BaseEntry {
-  entries?: string[]
-  headerEntries?: string[]
-  trait?: NamedEntry[]
-  action?: NamedEntry[]
-  legendary?: NamedEntry[]
+/** Os campos de texto do 5etools podem ser strings OU objetos aninhados (EntryNode). */
+export interface DetailEntry extends BaseEntry {
+  entries?: EntryNode
+  headerEntries?: EntryNode
+  type?: unknown
+  size?: unknown
+  alignment?: unknown
+  cr?: unknown
   url?: string
+  [key: string]: unknown
 }
 
-interface NamedEntry {
-  name: string
-  entries?: string[]
+const SECTIONS: Array<[key: string, title: string]> = [
+  ['entriesHigherLevel', 'Em níveis superiores'],
+  ['trait', 'Traços'],
+  ['action', 'Ações'],
+  ['bonus', 'Ações Bônus'],
+  ['reaction', 'Reações'],
+  ['legendary', 'Ações Lendárias'],
+  ['mythic', 'Ações Míticas'],
+  ['variant', 'Variantes'],
+]
+
+function hasContent(value: unknown): boolean {
+  if (value == null) return false
+  if (Array.isArray(value)) return value.length > 0
+  return typeof value === 'string' ? value.trim().length > 0 : true
 }
 
-function renderText(text: string): ReactNode {
-  if (!text) return null
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
 
-  const chunks = text.split(/(\{@(?:damage|hit|save) [^}]+\})/g)
-  return chunks.map((chunk, index) => {
-    const match = /^\{@(damage|hit|save) ([^}]+)\}$/.exec(chunk)
-    if (!match) return <span key={index}>{stripMarkup(chunk)}</span>
+/** Texto curto usado ao compartilhar. */
+export function shareText(item: DetailEntry): string {
+  const source = hasContent(item.entries) ? item.entries : hasContent(item.headerEntries) ? item.headerEntries : item.trait
+  return toPlainText(source as EntryNode).slice(0, 400)
+}
 
-    const colors: Record<string, string> = {
-      damage: 'border-blue-500/30 bg-blue-900/30 text-blue-300',
-      hit: 'border-green-500/30 bg-green-900/30 text-green-300',
-      save: 'border-purple-500/30 bg-purple-900/30 text-purple-300',
-    }
-    return <span key={index} className={`mx-0.5 inline-block rounded border px-1.5 py-0.5 font-mono text-xs ${colors[match[1]]}`}>{match[2]}</span>
-  })
+/** Parte visual pura (sem fetch): recebe o item e renderiza. */
+export function DataDetailView({ item, dataset }: { item: DetailEntry; dataset?: string }) {
+  const isMonster = dataset === 'bestiary' || item.cr !== undefined || item.hp !== undefined
+  const meta = isMonster
+    ? [formatSizeValue(item.size), formatMonsterType(item.type), formatAlignmentValue(item.alignment), item.cr !== undefined ? `CR ${formatCRValue(item.cr)}` : '']
+        .filter((part) => part && part !== '—')
+        .join(' · ')
+    : ''
+
+  const hasBody = hasContent(item.headerEntries) || hasContent(item.entries)
+  const sections = SECTIONS.filter(([key]) => hasContent(item[key]))
+
+  return (
+    <>
+      <Card className="mb-6">
+        <CardHeader className="flex flex-col gap-4 pb-4 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <Badge variant="ghost" className="mb-2">{formatSource(item.source || '')}</Badge>
+            <CardTitle className="text-3xl font-bold">{item.name}</CardTitle>
+            {meta && <p className="mt-1 text-sm text-muted">{meta}</p>}
+            {item.page != null && <p className="text-sm text-muted">Página {item.page}</p>}
+          </div>
+          {item.url && <a href={item.url} target="_blank" rel="noopener noreferrer" className="btn btn-ghost" aria-label="Abrir fonte externa"><ExternalLink className="size-4" /></a>}
+        </CardHeader>
+        <CardContent className="space-y-4 text-muted">
+          {hasContent(item.headerEntries) && <EntryRenderer entries={item.headerEntries} />}
+          {hasContent(item.entries) && <EntryRenderer entries={item.entries} />}
+          {!hasBody && sections.length === 0 && <p>Sem descrição disponível para esta entrada.</p>}
+        </CardContent>
+      </Card>
+
+      {sections.map(([key, title]) => (
+        <Card key={key} className="mb-6">
+          <CardHeader><CardTitle className="text-lg">{title}</CardTitle></CardHeader>
+          <CardContent className="space-y-4 text-muted">
+            <EntryRenderer entries={item[key] as EntryNode} className="space-y-4" />
+          </CardContent>
+        </Card>
+      ))}
+    </>
+  )
 }
 
 export function DataDetailPage() {
   const { dataset = '', name = '' } = useParams<{ dataset: string; name: string }>()
   const navigate = useNavigate()
   const validDataset = isDataSetName(dataset)
-  const decodedName = decodeURIComponent(name)
+  const decodedName = safeDecode(name)
   const { items, loading, error } = useDataSet<DetailEntry>(validDataset ? dataset : undefined)
   const [actionError, setActionError] = useState<string | null>(null)
   const item = items.find((entry) => entry.name === decodedName)
@@ -62,7 +120,7 @@ export function DataDetailPage() {
     if (!item) return
     try {
       if (navigator.share) {
-        await navigator.share({ title: item.name, text: stripMarkup(item.entries?.[0] || '') })
+        await navigator.share({ title: item.name, text: shareText(item) })
       } else {
         await copyName()
       }
@@ -96,46 +154,7 @@ export function DataDetailPage() {
 
       {actionError && <div className="mb-4 rounded-lg border border-red-500/30 bg-red-950/20 p-3 text-sm text-red-300">{actionError}</div>}
 
-      <Card className="mb-6">
-        <CardHeader className="flex flex-col gap-4 pb-4 lg:flex-row lg:items-start lg:justify-between">
-          <div>
-            <Badge variant="ghost" className="mb-2">{formatSource(item.source || '')}</Badge>
-            <CardTitle className="text-3xl font-bold">{item.name}</CardTitle>
-            {item.page != null && <p className="text-sm text-muted">Página {item.page}</p>}
-          </div>
-          {item.url && <a href={item.url} target="_blank" rel="noopener noreferrer" className="btn btn-ghost" aria-label="Abrir fonte externa"><ExternalLink className="size-4" /></a>}
-        </CardHeader>
-        <CardContent className="space-y-4 text-muted">
-          {item.headerEntries?.map((entry, index) => <EntryBlock key={`header-${index}`} text={entry} />)}
-          {item.entries?.map((entry, index) => <EntryBlock key={`entry-${index}`} text={entry} />)}
-        </CardContent>
-      </Card>
-
-      <NamedEntries title="Traços" entries={item.trait} />
-      <NamedEntries title="Ações" entries={item.action} />
-      <NamedEntries title="Ações Lendárias" entries={item.legendary} />
+      <DataDetailView item={item} dataset={dataset} />
     </div>
-  )
-}
-
-function EntryBlock({ text }: { text: string }) {
-  return <p className="whitespace-pre-line leading-7">{renderText(text)}</p>
-}
-
-function NamedEntries({ title, entries }: { title: string; entries?: NamedEntry[] }) {
-  if (!entries?.length) return null
-
-  return (
-    <Card className="mb-6">
-      <CardHeader><CardTitle className="text-lg">{title}</CardTitle></CardHeader>
-      <CardContent className="space-y-4">
-        {entries.map((entry, index) => (
-          <section key={`${entry.name}-${index}`} className="rounded-lg border border-white/5 bg-white/5 p-4">
-            <h2 className="mb-1 font-semibold">{entry.name}</h2>
-            {entry.entries?.map((text, textIndex) => <EntryBlock key={textIndex} text={text} />)}
-          </section>
-        ))}
-      </CardContent>
-    </Card>
   )
 }

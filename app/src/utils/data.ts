@@ -58,7 +58,7 @@ export const DATASETS: Record<DataSetName, DataSetMeta> = {
   feats: { name: 'feats', label: 'Talentos', singularLabel: 'Talento', file: 'feats.json', itemKeys: ['feat'], strategy: 'single' },
   items: { name: 'items', label: 'Itens', singularLabel: 'Item', file: 'items.json', itemKeys: ['item'], strategy: 'single' },
   languages: { name: 'languages', label: 'Idiomas', singularLabel: 'Idioma', file: 'languages.json', itemKeys: ['language'], strategy: 'single' },
-  magicvariants: { name: 'magicvariants', label: 'Variantes Mágicas', singularLabel: 'Variante Mágica', file: 'magicvariants.json', itemKeys: ['variant'], strategy: 'single' },
+  magicvariants: { name: 'magicvariants', label: 'Variantes Mágicas', singularLabel: 'Variante Mágica', file: 'magicvariants.json', itemKeys: ['magicvariant'], strategy: 'single' },
   names: { name: 'names', label: 'Nomes', singularLabel: 'Tabela de Nome', file: 'names.json', itemKeys: ['name'], strategy: 'single' },
   objects: { name: 'objects', label: 'Objetos', singularLabel: 'Objeto', file: 'objects.json', itemKeys: ['object'], strategy: 'single' },
   optionalfeatures: { name: 'optionalfeatures', label: 'Opções e Recursos', singularLabel: 'Opção ou Recurso', file: 'optionalfeatures.json', itemKeys: ['optionalfeature'], strategy: 'single' },
@@ -88,10 +88,23 @@ export async function fetchJson<T = unknown>(path: string): Promise<T> {
   return data
 }
 
+/** Garante name/source como string (algumas sub-raças do 5etools não têm "name"). */
+function normalizeItem<T extends BaseEntry>(item: T): T {
+  const raw = item as unknown as Record<string, unknown>
+  if (!raw || typeof raw !== 'object') return item
+  const hasName = typeof raw.name === 'string' && raw.name.length > 0
+  const hasSource = typeof raw.source === 'string'
+  if (hasName && hasSource) return item
+
+  const fallbackName = typeof raw.raceName === 'string' ? `${raw.raceName} (padrão)` : typeof raw.shortName === 'string' ? raw.shortName : '(sem nome)'
+  const fallbackSource = typeof raw.raceSource === 'string' ? raw.raceSource : ''
+  return { ...item, name: hasName ? raw.name : fallbackName, source: hasSource ? raw.source : fallbackSource } as T
+}
+
 function getItems<T extends BaseEntry>(data: Record<string, unknown>, itemKeys: string[]): T[] {
   return itemKeys.flatMap((itemKey) => {
     const value = data[itemKey]
-    return Array.isArray(value) ? (value as T[]) : []
+    return Array.isArray(value) ? (value as T[]).map(normalizeItem) : []
   })
 }
 

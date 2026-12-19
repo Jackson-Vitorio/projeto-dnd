@@ -58,8 +58,15 @@ class SearchIndex {
 
     for (const field of fields) {
       const value = candidate[field]
-      if (Array.isArray(value) && value.length > 0) return stripMarkup(String(value[0])).slice(0, 220)
-      if (typeof value === 'string') return stripMarkup(value).slice(0, 220)
+      if (Array.isArray(value)) {
+        for (const part of value) {
+          const text = stripMarkup(part)
+          if (text) return text.slice(0, 220)
+        }
+      } else if (value != null) {
+        const text = stripMarkup(value)
+        if (text) return text.slice(0, 220)
+      }
     }
 
     return ''

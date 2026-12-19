@@ -1,5 +1,5 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom"
-import { useEffect } from "react"
+import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom"
+import { useEffect, type ReactNode } from "react"
 import { Navbar, SidebarPanel } from "@/components/layout/Navbar"
 import { HomePage } from "@/components/pages/HomePage"
 import { SearchPage } from "@/components/pages/SearchPage"
@@ -16,6 +16,9 @@ import { CharactersListPage } from "@/components/characters/CharactersListPage"
 import { CharacterCreatePage } from "@/components/characters/CharacterCreatePage"
 import { CharacterSheetPage } from "@/components/characters/CharacterSheetPage"
 import { DataDetailPage } from "@/components/pages/DataDetailPage"
+import { DataListPage } from "@/components/pages/DataListPage"
+import { NotFoundPage } from "@/components/pages/NotFoundPage"
+import { ErrorBoundary } from "@/components/layout/ErrorBoundary"
 import { useAppStore } from "@/store/useAppStore"
 
 function ThemeSync() {
@@ -29,6 +32,12 @@ function ThemeSync() {
   return null
 }
 
+/** Contém erros de render por rota: a tela não fica azul/vazia e muda de rota limpa o erro. */
+function RouteBoundary({ children }: { children: ReactNode }) {
+  const location = useLocation()
+  return <ErrorBoundary resetKey={location.pathname} where={location.pathname}>{children}</ErrorBoundary>
+}
+
 export default function App() {
   return (
     <BrowserRouter>
@@ -36,6 +45,7 @@ export default function App() {
       <Navbar />
       <SidebarPanel />
       <main className="min-h-screen pt-16">
+        <RouteBoundary>
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/search" element={<SearchPage />} />
@@ -51,8 +61,11 @@ export default function App() {
           <Route path="/characters" element={<CharactersListPage />} />
           <Route path="/characters/create" element={<CharacterCreatePage />} />
           <Route path="/characters/:id" element={<CharacterSheetPage />} />
+          <Route path="/:dataset" element={<DataListPage />} />
           <Route path="/:dataset/:name" element={<DataDetailPage />} />
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
+        </RouteBoundary>
       </main>
     </BrowserRouter>
   )

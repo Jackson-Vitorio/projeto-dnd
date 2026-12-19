@@ -4,8 +4,10 @@
  */
 
 import { type ReactNode } from "react"
+import { stripMarkup as stripMarkupAny } from "@/utils/format"
 
-export function renderMarkup(text: string): ReactNode {
+export function renderMarkup(input: unknown): ReactNode {
+  const text = typeof input === "string" ? input : stripMarkupAny(input)
   if (!text) return null
 
   const chunks = text.split(/(\{@[^}]+\})/g)
@@ -87,13 +89,6 @@ function renderInlineMarkup(text: string): ReactNode {
   return <span dangerouslySetInnerHTML={{ __html: processed }} />
 }
 
-export function stripMarkup(text: string): string {
-  if (!text) return ""
-  return text
-    .replace(/\{@(?:damage|hit|save|dice|d20|spell|item|condition|ability|skill|link) ([^}|]+)(?:\|[^}]*)?\}/g, "$1")
-    .replace(/\{@\w+ ([^}|]+)(?:\|[^}]*)?\}/g, "$1")
-    .replace(/\{[#iub][^}]*\}/g, "")
-    .replace(/\{[/#iub]}/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
+export function stripMarkup(value: unknown): string {
+  return stripMarkupAny(value)
 }

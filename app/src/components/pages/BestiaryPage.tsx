@@ -7,7 +7,7 @@ import { useNavigate } from "react-router-dom"
 import { List, LayoutGrid, Search, ChevronLeft, ChevronRight } from "lucide-react"
 import { DataListTable, DataListCards, ListColumn } from "@/components/data/list-renderer"
 import { useDataSet } from "@/hooks/useDataSet"
-import { Parser } from "@/utils/parser"
+import { formatAlignmentValue, formatCRValue, formatMonsterType, formatSizeValue } from "@/utils/monster"
 import { formatSource, stripMarkup, truncate } from "@/utils/format"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -15,9 +15,14 @@ import type { Monster } from "@/types"
 
 const PAGE_SIZE = 50
 
-interface MonsterRow extends Monster {
-  entries?: string[]
-  headerEntries?: string[]
+/** type/cr/size/alignment do 5etools podem ser objetos; entries podem ter objetos. */
+type MonsterRow = Omit<Monster, "type" | "cr" | "size" | "alignment"> & {
+  type?: unknown
+  cr?: unknown
+  size?: unknown
+  alignment?: unknown
+  entries?: unknown[]
+  headerEntries?: unknown[]
 }
 
 export function BestiaryPage() {
@@ -37,7 +42,7 @@ export function BestiaryPage() {
         const preview = stripMarkup(m.entries?.[0] || "")
         return [
           m.name.toLocaleLowerCase("pt-BR"),
-          m.source.toLocaleLowerCase("pt-BR"),
+          (m.source || "").toLocaleLowerCase("pt-BR"),
           preview.toLocaleLowerCase("pt-BR"),
         ].some((v) => v.includes(q))
       })
@@ -65,10 +70,10 @@ export function BestiaryPage() {
 
   const columns = [
     { key: "name", label: "Nome", css: "bold ve-col-3-2 pl-0 pr-1" },
-    { key: "cr", label: "CR", css: "ve-col-1-5 px-1 ve-text-center", colStyle: "text-center" },
-    { key: "size", label: "Tamanho", css: "ve-col-1-6 px-1 ve-text-center", colStyle: "text-center" },
-    { key: "type", label: "Tipo", css: "ve-col-1-8 px-1 ve-text-center", colStyle: "text-center" },
-    { key: "alignment", label: "Alinhamento", css: "ve-col-3-2 pl-1 pr-0 ve-text-right", colStyle: "text-right" },
+    { key: "cr", label: "CR", css: "ve-col-1-5 px-1 ve-text-center", colStyle: "text-center", render: (m: MonsterRow) => formatCRValue(m.cr) },
+    { key: "size", label: "Tamanho", css: "ve-col-1-6 px-1 ve-text-center", colStyle: "text-center", render: (m: MonsterRow) => formatSizeValue(m.size) },
+    { key: "type", label: "Tipo", css: "ve-col-1-8 px-1 ve-text-center", colStyle: "text-center", render: (m: MonsterRow) => formatMonsterType(m.type) },
+    { key: "alignment", label: "Alinhamento", css: "ve-col-3-2 pl-1 pr-0 ve-text-right", colStyle: "text-right", render: (m: MonsterRow) => formatAlignmentValue(m.alignment) || "—" },
   ]
 
   return (
@@ -120,15 +125,15 @@ export function BestiaryPage() {
             <>
               <p className="font-medium text-fg">{item.name}</p>
               <div className="mt-1 flex gap-2">
-                <Badge variant="ghost" className="text-xs">CR {Parser.formatCR(item.cr)}</Badge>
-                <Badge variant="ghost" className="text-xs">{Parser.formatSize(item.size)}</Badge>
+                <Badge variant="ghost" className="text-xs">CR {formatCRValue(item.cr)}</Badge>
+                <Badge variant="ghost" className="text-xs">{formatSizeValue(item.size)}</Badge>
               </div>
             </>
           )}
           renderCardBody={(item) => (
             <>
               <p className="mt-1 text-xs text-muted">
-                {item.type}{item.alignment ? ` · ${Parser.formatAlignment(item.alignment)}` : ""} ·
+                {formatMonsterType(item.type)}{formatAlignmentValue(item.alignment) ? ` · ${formatAlignmentValue(item.alignment)}` : ""} ·
                 {formatSource(item.source || "")}{item.page != null ? ` p. ${item.page}` : ""}
               </p>
               <p className="mt-2 text-sm text-muted line-clamp-3">{truncate(stripMarkup(item.entries?.[0] || ""), 150)}</p>

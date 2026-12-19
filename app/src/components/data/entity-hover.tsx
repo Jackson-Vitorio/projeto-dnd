@@ -32,8 +32,8 @@ export function useEntityHover() {
     setHover(null)
   }, [])
 
-  const getPreviewContent = useCallback((entry: BaseEntry & { entries?: string[] }) => {
-    const preview = entry.entries?.[0] || ""
+  const getPreviewContent = useCallback((entry: BaseEntry & { entries?: unknown[] }) => {
+    const preview = entry.entries?.[0]
     return stripMarkup(preview)
   }, [])
 

@@ -36,7 +36,7 @@ export function FeatsPage() {
         const preview = stripMarkup(f.entries?.[0] || "")
         return [
           f.name.toLocaleLowerCase("pt-BR"),
-          f.source.toLocaleLowerCase("pt-BR"),
+          (f.source || "").toLocaleLowerCase("pt-BR"),
           preview.toLocaleLowerCase("pt-BR"),
         ].some((v) => v.includes(q))
       })

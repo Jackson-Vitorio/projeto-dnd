@@ -43,29 +43,33 @@ function groupByBase(list: Any[] | null) {
 }
 
 function PickerGrouped({ label, list, value, onPick }: { label: string; list: Any[] | null; value: Any | null; onPick: (v: Any | null) => void }) {
-  const groups = groupByBase(list)
-  const [showSources, setShowSources] = useState<string | null>(null)
+  const groups = groupByBase(list).map((g) => ({ ...g, items: [...g.items].sort((a, b) => String(a.source).localeCompare(String(b.source))) }))
+  const current = value ? String(value.name) : ""
+  const group = groups.find((g) => g.base === current)
 
   return (
     <Field label={label}>
-      <select className={FIELD} value={value ? `${value.name} | ${value.source || '?'}` : ""} onChange={(e) => {
-        const key = e.target.value
-        const g = groups.find((g) => g.base === key)
-        if (!g) { onPick(null); return }
-        if (g.items.length === 1) { onPick(g.items[0]); setShowSources(null) }
-        else { setShowSources(g.base) }
+      <select className={FIELD} value={current} onChange={(e) => {
+        const g = groups.find((g) => g.base === e.target.value)
+        // Já seleciona a 1ª fonte; se houver várias, os botões de livro abaixo permitem trocar.
+        onPick(g ? g.items[0] : null)
       }}>
         <option value="">{list ? "Selecione" : "Carregando…"}</option>
-        {groups.map((g) => <option key={g.base} value={g.base}>{g.base} ({g.sources.length} fontes)</option>)}
+        {groups.map((g) => <option key={g.base} value={g.base}>{g.base}{g.items.length > 1 ? ` (${g.items.length} fontes)` : ""}</option>)}
       </select>
-      {showSources && (
+      {group && group.items.length > 1 && (
         <div className="mt-2 space-y-1">
-          <p className="text-xs text-muted">Escolha o livro:</p>
-          {groups.find((g) => g.base === showSources)?.items.map((x) => (
-            <button key={keyOf(x)} type="button" className="w-full text-left border border-white/10 rounded px-2 py-2 bg-card text-sm hover:bg-white/10" onClick={() => { onPick(x); setShowSources(null) }}>
-              {x.name} <span className="text-xs text-muted">[{x.source || "?"}]</span>
-            </button>
-          ))}
+          <p className="text-xs text-muted">Livro (toque para trocar):</p>
+          {group.items.map((x) => {
+            const active = value ? keyOf(x) === keyOf(value) : false
+            return (
+              <button key={keyOf(x)} type="button" aria-pressed={active}
+                className={`w-full text-left border rounded px-2 py-2 text-sm hover:bg-white/10 ${active ? "border-accent bg-accent/20 text-fg" : "border-white/10 bg-card"}`}
+                onClick={() => onPick(x)}>
+                {active ? "✓ " : ""}{x.name} <span className="text-xs text-muted">[{x.source || "?"}]</span>
+              </button>
+            )
+          })}
         </div>
       )}
     </Field>
@@ -114,6 +118,26 @@ export function CharacterCreatePage() {
   const chosen = skills.filter((s) => skillDef?.skills.includes(s) && !fromBg.includes(s))
   const loadError = races.error || classes.error || backgrounds.error
 
+  const [formError, setFormError] = useState("")
+  const missing: { label: string; step: number }[] = []
+  if (!name.trim()) missing.push({ label: "Nome do personagem", step: 0 })
+  if (!cls) missing.push({ label: "Classe", step: 2 })
+
+  function tryFinish() {
+    setFormError("")
+    if (missing.length) {
+      setFormError(`Para criar o personagem, falta preencher: ${missing.map((m) => m.label).join(" e ")}.`)
+      setStep(missing[0].step)
+      return
+    }
+    try {
+      finish()
+    } catch (e) {
+      console.error("Erro ao criar personagem:", e)
+      setFormError(`Não foi possível criar o personagem: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
   function finish() {
     const scores = Object.fromEntries(ABILITY_ABVS.map((a) => [a, base(a)]))
     const rawScores = Object.fromEntries(ABILITY_ABVS.map((a) => [a, bonus(a)]))
@@ -131,6 +155,9 @@ export function CharacterCreatePage() {
       languages: languagesOf(race, background),
       inventory: [],
     })
+    if (!CharactersStore.getById(char.id)) {
+      throw new Error("a ficha não foi salva (armazenamento do aparelho cheio ou bloqueado).")
+    }
     navigate(`/characters/${char.id}`)
   }
 
@@ -176,7 +203,7 @@ export function CharacterCreatePage() {
       {step === 2 && (<div className="space-y-3">
         <PickerGrouped label="Classe" list={classes.value} value={cls} onPick={(v) => { setCls(v); setSkills([]); setExtraChoices({}); setSubclass(null) }} />
         {cls && <p className="text-sm text-fg">Dado de vida: d{CLASS_HIT_DICE[cls.name as keyof typeof CLASS_HIT_DICE]}</p>}
-        <Details entries={cls?.features.filter((f: Any) => f.level === 1)} />
+        <Details entries={(cls?.features || []).filter((f: Any) => f.level === 1)} />
       </div>)}
 
       {step === 3 && (<div className="space-y-3">
@@ -209,11 +236,15 @@ export function CharacterCreatePage() {
                     <Button size="sm" variant="outline" disabled={bought[a] <= 8} onClick={() => setBought({ ...bought, [a]: bought[a] - 1 })}>-</Button>
                     <Button size="sm" variant="outline" disabled={next === undefined || spent - POINT_BUY_COSTS[bought[a]] + next > POINT_BUY_BUDGET} onClick={() => setBought({ ...bought, [a]: bought[a] + 1 })}>+</Button>
                   </div>
-                ) : method === "roll" ? (
-                  <div className="flex flex-col items-center gap-1">
-                    <Button size="sm" variant="outline" onClick={() => setAssigned({ ...assigned, [a]: rolls.indexOf(pool[0]) })}>Atribuir</Button>
-                  </div>
-                ) : null}
+                ) : (
+                  <select aria-label={`Valor de ${short(a)}`} className={FIELD} value={assigned[a] === null ? "" : String(assigned[a])}
+                    onChange={(e) => setAssigned({ ...assigned, [a]: e.target.value === "" ? null : Number(e.target.value) })}>
+                    <option value="">{pool.length ? "Escolher valor" : "Role os dados"}</option>
+                    {pool.map((v, i) => (
+                      <option key={i} value={i} disabled={ABILITY_ABVS.some((o) => o !== a && assigned[o] === i)}>{v}</option>
+                    ))}
+                  </select>
+                )}
               </div>
             )
           })}
@@ -248,7 +279,7 @@ export function CharacterCreatePage() {
                 }}>
                   <option value="">Selecione</option>
                   {(cls?.subclasses || []).map((s: Any) => (
-                    <option key={keyOf(s)} value={s.name}>{s.name} <span className="text-xs text-muted">[{s.source || "?"}]</span></option>
+                    <option key={keyOf(s)} value={s.name}>{s.name} [{s.source || "?"}]</option>
                   ))}
                 </select>
               </Field>
@@ -268,11 +299,18 @@ export function CharacterCreatePage() {
       </div>)}
 
       {step === 7 && (<div className="space-y-2 text-sm text-fg">
-        {[["Nome", name], ["Raça", race?.name], ["Classe", cls?.name], ["Antecedente", background?.name]].map(([l, v]) => (
+        {[["Nome", name.trim()], ["Raça", race?.name], ["Classe", cls?.name], ["Antecedente", background?.name]].map(([l, v]) => (
           <div key={l} className="flex justify-between border-b border-white/10 py-1"><span>{l}</span><span>{v || "falta preencher"}</span></div>
         ))}
-        <Button disabled={!name.trim() || !cls} onClick={finish}>Criar personagem</Button>
+        {missing.length > 0 && (
+          <p role="status" className="text-sm text-danger">Falta preencher: {missing.map((m) => m.label).join(" e ")}.</p>
+        )}
+        <Button onClick={tryFinish}>Criar personagem</Button>
       </div>)}
+
+      {formError && (missing.length > 0 || formError.startsWith("Não foi possível")) && (
+        <p role="alert" className="rounded-lg border border-red-500/30 bg-red-950/20 p-3 text-sm text-red-300">{formError}</p>
+      )}
 
       <div className="flex justify-between">
         <Button variant="outline" disabled={step === 0} onClick={() => setStep(step - 1)}>Voltar</Button>

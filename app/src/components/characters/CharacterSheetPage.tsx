@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useParams, useNavigate } from "react-router-dom"
 import { CharactersStore } from "@/data/characters/store"
 import {
@@ -21,11 +21,18 @@ const LONG_PRESS_MS = 450
 /* ---------- toque curto vs longa pressão (segurar) ---------- */
 function Pressable({ children, onTap, onLongPress, className }:{
   children: ReactNode; onTap?: () => void; onLongPress?: () => void; className?: string }) {
-  const [timer, setTimer] = useState<ReturnType<typeof setTimeout> | null>(null)
-  const begin = () => { setTimer(setTimeout(() => { setTimer(null); onLongPress?.() }, LONG_PRESS_MS)) }
-  const end = () => { if (timer) { clearTimeout(timer); setTimer(null); onTap?.() } }
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const longFired = useRef(false)
+  const clear = () => { if (timer.current) { clearTimeout(timer.current); timer.current = null } }
+  const begin = () => {
+    longFired.current = false
+    clear()
+    timer.current = setTimeout(() => { timer.current = null; longFired.current = true; onLongPress?.() }, LONG_PRESS_MS)
+  }
+  // Soltar = toque (se não foi pressão longa). Sair do elemento ou o navegador cancelar (rolagem) NÃO conta como toque.
+  const end = () => { const wasPending = timer.current !== null; clear(); if (wasPending && !longFired.current) onTap?.() }
   return (
-    <div className={className} onPointerDown={begin} onPointerUp={end} onPointerLeave={end} onPointerCancel={end}>
+    <div className={className} onPointerDown={begin} onPointerUp={end} onPointerLeave={clear} onPointerCancel={clear}>
       {children}
     </div>
   )
@@ -343,8 +350,8 @@ export function CharacterSheetPage() {
       {tab === "Magias" && isAnyCaster(char) && (
         <div className="space-y-3">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-            {(spellSlots(char.className, level) || []).map((s: any, i: number) => (
-              <Stat key={i} label={`Círculo ${i + 1}`} value={`${s.used || 0}/${s.total || 0}`} />
+            {(spellSlots(char.className, level) || []).map((total: number, i: number) => (
+              <Stat key={i} label={`Círculo ${i + 1}`} value={`${Number(char.spellSlotsUsed?.[i + 1]) || 0}/${Number(total) || 0}`} />
             ))}
           </div>
         </div>

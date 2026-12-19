@@ -1,5 +1,5 @@
-import { useState, type ComponentType } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useState, type ComponentType } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { BookOpen, Loader2, Search, ShieldAlert, Users, Wand2 } from 'lucide-react'
 import type { SearchResult } from '@/types'
 import { useSearch } from '@/hooks/useSearchIndex'
@@ -18,7 +18,12 @@ const TYPE_ICONS: Record<string, ComponentType<{ className?: string }>> = {
 }
 
 export function SearchPage() {
-  const [query, setQuery] = useState('')
+  const [params] = useSearchParams()
+  const urlQuery = params.get('q') ?? ''
+  const [query, setQuery] = useState(urlQuery)
+
+  // A busca da barra superior navega para /search?q=…; mantém o campo em sincronia com a URL.
+  useEffect(() => { setQuery(urlQuery) }, [urlQuery])
   const { results, loading, ready, error } = useSearch(query, 100)
 
   const submitSearch = (event: React.FormEvent) => {

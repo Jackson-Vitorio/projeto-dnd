@@ -3,6 +3,7 @@
  * DataListTable, DataListCards (genéricos seguros)
  */
 
+import { isValidElement } from "react"
 import { stripMarkup } from "@/utils/render-markup"
 
 export interface ListColumn<T> {
@@ -18,10 +19,12 @@ interface HasName {
 }
 
 function cellContent<T>(item: T, col: ListColumn<T>): React.ReactNode {
-  const cell = col.render ? col.render(item) : (item as Record<string, unknown>)[col.key]
-  if (typeof cell === "string") return <p className="font-medium text-fg">{cell}</p>
-  if (cell === null || cell === undefined) return null
-  return cell as React.ReactNode
+  const cell: unknown = col.render ? col.render(item) : (item as Record<string, unknown>)[col.key]
+  if (cell === null || cell === undefined || typeof cell === "boolean") return null
+  if (typeof cell === "string" || typeof cell === "number") return <p className="font-medium text-fg">{String(cell)}</p>
+  if (isValidElement(cell)) return cell
+  // Objeto/array "cru" do 5etools: nunca entregar ao React (causa "Objects are not valid as a React child").
+  return <p className="font-medium text-fg">{stripMarkup(cell)}</p>
 }
 
 export function DataListTable<T extends HasName>({
@@ -99,7 +102,7 @@ export function DataListCards<T extends HasName>({
           className="card p-4 text-left cursor-pointer hover:bg-white/5 transition-colors"
         >
           {renderCardHeader ? renderCardHeader(item) : <p className="font-medium text-fg">{item.name}</p>}
-          {renderCardBody ? renderCardBody(item) : <p className="mt-1 text-xs text-muted">{stripMarkup(String((item as Record<string, unknown> & { entries?: string[] }).entries?.[0] || ""))}</p>}
+          {renderCardBody ? renderCardBody(item) : <p className="mt-1 text-xs text-muted">{stripMarkup((item as Record<string, unknown> & { entries?: unknown[] }).entries?.[0])}</p>}
         </button>
       ))}
       {!items.length && (

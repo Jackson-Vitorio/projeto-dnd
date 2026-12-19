@@ -32,7 +32,7 @@
 	var ABILITY_SHORT = {str:"FOR",dex:"DES",con:"CON",int:"INT",wis:"SAB",cha:"CAR"};
 	var CLASS_HIT_DICE = {Barbarian:12,Fighter:10,Paladin:10,Ranger:10,Artificer:8,Bard:8,Cleric:8,Druid:8,Monk:8,Rogue:8,Warlock:8,Sorcerer:6,Wizard:6};
 	var CLASS_SAVES = {Barbarian:["str","con"],Bard:["dex","cha"],Cleric:["wis","cha"],Druid:["int","wis"],Fighter:["str","con"],Monk:["str","dex"],Paladin:["wis","cha"],Ranger:["str","dex"],Rogue:["dex","int"],Sorcerer:["con","cha"],Warlock:["wis","cha"],Wizard:["int","wis"],Artificer:["con","int"]};
-	var SUBCLASS_LEVELS = {Artificer:3,Barbarian:3,Bard:3,Cleric:3,Druid:3,Fighter:3,Monk:3,Paladin:3,Ranger:3,Rogue:3,Sorcerer:3,Warlock:3,Wizard:3};
+	var SUBCLASS_LEVELS = {Artificer:3,Barbarian:3,Bard:3,Cleric:3,Druid:3,Fighter:3,Monk:3,Paladin:3,Ranger:3,Rogue:3,Sorcerer:1,Warlock:3,Wizard:3};
 	var CLASS_SKILLS = {
 		Barbarian:{count:2,skills:["Animal Handling","Athletics","Intimidation","Nature","Perception","Survival"]},
 		Bard:{count:3,skills:["Acrobatics","Animal Handling","Arcana","Athletics","Deception","History","Insight","Intimidation","Investigation","Medicine","Nature","Perception","Performance","Persuasion","Religion","Sleight of Hand","Stealth","Survival"]},
@@ -712,6 +712,12 @@
 
 			creationStep = 4;
 			renderCreation();
+                
+                        // Após criar, fila de escolhas do nível 1 (ex.: Metamagia do Feiticeiro)
+                        var pendingChoices = getLevelChoices(clsName, d.level);
+                        if (pendingChoices.length) {
+                            runChoiceQueue(d, pendingChoices);
+                        }
 		});
 
 		// Atualizar seletor de subclasses quando classe mudar
@@ -2763,7 +2769,7 @@ var ASI_EXTRA = {Fighter: [6, 14], Rogue: [10]};
 var EXPERTISE_LEVELS = {Bard: [3, 10], Rogue: [1, 6]};
 var STYLE_LEVELS = {Fighter: [1], Paladin: [2], Ranger: [2]};
 var PACT_LEVELS = {Warlock: [3]};
-var METAMAGIC_LEVELS = {Sorcerer: [3, 10, 17]};
+var METAMAGIC_LEVELS = {Sorcerer: [1, 10, 17]};
 var SECRETS_LEVELS = {Bard: [10, 14, 18]};
 var FIGHTING_STYLES = [
 	{name: "Archery", pt: "Arqueirismo — +2 para acertar ataques à distância"},
@@ -5616,6 +5622,11 @@ var USE_RULES_BY_CLASS = {
 		restore: "long", metamagic: true,
 		max: function(c) { return Math.max(1, c.level); },
 		note: function() { return "Igual ao nível de feiticeiro; Metamagia consome pontos."; }
+	}, {
+		re: /^(metamagia|metamagic)$/, label: "Metamagia",
+		restore: "long",
+		max: function(c) { return 0; }, // Metamagia não tem usos próprios; consome Pontos de Feitiçaria
+		note: function(c) { return "Opções de metamagia custam Pontos de Feitiçaria."; }
 	}],
 	Warlock: [
 		{re: /^(magia de pacto|pact magic|espacos de pacto)$/, label: "Espaços de Pacto", restore: "short", pactBoon: true,
@@ -7492,9 +7503,21 @@ var SPELL_ABIL_MAP = {"Wizard":"int","Sorcerer":"cha","Cleric":"wis","Druid":"wi
 				var classFile = index[key];
 				if (!isSafeDataFile(classFile)) return Promise.resolve({class: [], subclass: []});
 				return fetch("data/class/" + classFile).then(function(r) { return r.json(); }).then(function(json) {
-					// Coletar features de subclasse deste arquivo
+					// Coletar features de subclasse deste arquivo (array raiz)
 					(json.subclassFeature || []).forEach(function(f) {
 						if (f && f.name && f.className) subclassFeaturesData.push(f);
+					});
+					// Também coletar features de subclasse definidas dentro de cada entrada de 'subclass'
+					// Strings como "Draconic Bloodline|Sorcerer||Draconic||1"
+					(json.subclass || []).forEach(function(sc) {
+						(sc.subclassFeatures || []).forEach(function(f) {
+							if (!f || !f.name) return;
+							var p = String(f.name).split("|");
+							if (p.length >= 4 && f.subclassShortName == null) f.subclassShortName = p[3] || null;
+							if (p.length >= 5 && f.subclassSource == null) f.subclassSource = p[4] || null;
+							if (p.length >= 2 && f.className == null) f.className = p[1] || null;
+							subclassFeaturesData.push(f);
+						});
 					});
 					// Aceitar subclasses de várias fontes
 					return (json.subclass || []).filter(function(sc) { 

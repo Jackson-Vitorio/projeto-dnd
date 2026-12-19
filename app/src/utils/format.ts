@@ -2,6 +2,9 @@
  * Utilitários de formatação para dados D&D
  */
 
+import { toPlainText } from '@/utils/entries'
+import { formatAlignmentValue, formatCRValue, formatSizeValue } from '@/utils/monster'
+
 export function formatNumber(n: number | string): string {
   return Number(n).toLocaleString('pt-BR')
 }
@@ -10,25 +13,16 @@ export function formatLevel(level: number): string {
   return `${level}º nível`
 }
 
-export function formatCR(cr: number | string): string {
-  return String(cr)
+export function formatCR(cr: unknown): string {
+  return formatCRValue(cr)
 }
 
-export function formatSize(size: string | string[]): string {
-  const sizes = Array.isArray(size) ? size : [size]
-  const pt: Record<string, string> = {
-    T: 'Pq', S: 'P', M: 'M', L: 'G', H: 'En', G: 'Gg'
-  }
-  return sizes.map((s) => pt[s] || s).join(', ')
+export function formatSize(size: unknown): string {
+  return formatSizeValue(size)
 }
 
-export function formatAlignment(alignment: string[]): string {
-  const pt: Record<string, string> = {
-    LG: 'LB', NG: 'NB', CG: 'CB',
-    LN: 'LM', NN: 'NM', CN: 'CM',
-    LE: 'LM', NE: 'NM', CE: 'CM', U: 'ND'
-  }
-  return alignment.map((a) => pt[a] || a).join(', ')
+export function formatAlignment(alignment: unknown): string {
+  return formatAlignmentValue(alignment)
 }
 
 export function truncate(text: string, max = 120): string {
@@ -36,14 +30,17 @@ export function truncate(text: string, max = 120): string {
   return text.length > max ? text.slice(0, max).trim() + '…' : text
 }
 
-export function stripMarkup(text: string): string {
-  return text
-    .replace(/\{@(?:damage|hit|save|dice|d20) ([^}|]+)(?:\|[^}]*)?\}/g, '$1')
-    .replace(/\{@\w+ ([^}|]+)(?:\|[^}]*)?\}/g, '$1')
-    .replace(/\{[#iub][^}]*\}/g, '')
-    .replace(/\{[/#iub]}/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
+/**
+ * Converte QUALQUER valor de entrada do 5etools em texto puro.
+ * Aceita string, número, objeto (list/table/entries/...), array, null/undefined.
+ * Nunca lança exceção (entradas do 5etools nem sempre são strings).
+ */
+export function stripMarkup(value: unknown): string {
+  try {
+    return toPlainText(value as Parameters<typeof toPlainText>[0])
+  } catch {
+    return ''
+  }
 }
 
 export function formatSource(source: string): string {

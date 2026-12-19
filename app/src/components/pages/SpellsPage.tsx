@@ -41,7 +41,7 @@ export function SpellsPage() {
         const preview = stripMarkup(s.entries?.[0] || "")
         return [
           s.name.toLocaleLowerCase("pt-BR"),
-          s.source.toLocaleLowerCase("pt-BR"),
+          (s.source || "").toLocaleLowerCase("pt-BR"),
           preview.toLocaleLowerCase("pt-BR"),
         ].some((v) => v.includes(q))
       })

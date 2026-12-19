@@ -36,7 +36,7 @@ export function BackgroundsPage() {
         const preview = stripMarkup(b.entries?.[0] || "")
         return [
           b.name.toLocaleLowerCase("pt-BR"),
-          b.source.toLocaleLowerCase("pt-BR"),
+          (b.source || "").toLocaleLowerCase("pt-BR"),
           preview.toLocaleLowerCase("pt-BR"),
         ].some((v) => v.includes(q))
       })

@@ -18,12 +18,10 @@ export function NotFoundPage() {
           <RotateCcw className="mr-2 size-4" />
           Voltar
         </Button>
-        <Button asChild>
-          <Link to="/">
-            <Home className="mr-2 size-4" />
-            Ir para o início
-          </Link>
-        </Button>
+        <Link to="/" className="btn bg-accent px-4 py-2 rounded-md font-medium text-white hover:bg-blue-600">
+          <Home className="mr-2 inline size-4" />
+          Ir para o início
+        </Link>
       </div>
     </div>
   )

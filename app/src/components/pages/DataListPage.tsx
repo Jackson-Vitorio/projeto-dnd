@@ -8,9 +8,9 @@ import { formatCR, formatLevel, formatSource, stripMarkup } from '@/utils/format
 import { useAppStore } from '@/store/useAppStore'
 
 interface ListItem extends BaseEntry {
-  entries?: string[]
+  entries?: unknown[]
   level?: number
-  cr?: number | string
+  cr?: unknown
   school?: string
 }
 
@@ -32,8 +32,8 @@ export function DataListPage() {
     if (!query) return items
 
     return items.filter((item) => {
-      const preview = item.entries?.[0] || ''
-      return [item.name, item.source, preview].some((value) => value?.toLocaleLowerCase('pt-BR').includes(query))
+      const preview = stripMarkup(item.entries?.[0])
+      return [item.name, item.source, preview].some((value) => typeof value === 'string' && value.toLocaleLowerCase('pt-BR').includes(query))
     })
   }, [items, search])
 
@@ -131,8 +131,8 @@ export function DataListPage() {
               <p className="font-medium">{item.name}</p>
               <p className="mt-1 text-xs text-muted">{formatSource(item.source || '')}{item.page != null ? ` · p. ${item.page}` : ''}</p>
               {dataset === 'spells' && <p className="mt-2 text-xs text-accent">{formatLevel(item.level ?? 0)} · {item.school || '—'}</p>}
-              {dataset === 'bestiary' && <p className="mt-2 text-xs text-accent">CR {formatCR(item.cr ?? '—')}</p>}
-              {item.entries?.[0] && <p className="mt-3 line-clamp-2 text-sm text-muted">{stripMarkup(item.entries[0])}</p>}
+              {dataset === 'bestiary' && <p className="mt-2 text-xs text-accent">CR {formatCR(item.cr)}</p>}
+              {item.entries?.[0] != null && <p className="mt-3 line-clamp-2 text-sm text-muted">{stripMarkup(item.entries[0])}</p>}
             </button>
           ))}
           {!currentItems.length && <p className="col-span-full py-10 text-center text-muted">Nenhum resultado encontrado.</p>}
@@ -162,11 +162,11 @@ function ListRow({ dataset, item, onOpen }: { dataset: string; item: ListItem; o
     <tr className="cursor-pointer transition-colors hover:bg-white/5" onClick={onOpen}>
       <td className="p-3">
         <p className="font-medium">{item.name}</p>
-        {item.entries?.[0] && <p className="max-w-lg truncate text-xs text-muted">{stripMarkup(item.entries[0])}</p>}
+        {item.entries?.[0] != null && <p className="max-w-lg truncate text-xs text-muted">{stripMarkup(item.entries[0])}</p>}
       </td>
       <td className="hidden p-3 text-muted sm:table-cell">{formatSource(item.source || '')}</td>
       {dataset === 'spells' && <td className="hidden p-3 md:table-cell">{formatLevel(item.level ?? 0)}</td>}
-      {dataset === 'bestiary' && <td className="hidden p-3 md:table-cell">{formatCR(item.cr ?? '—')}</td>}
+      {dataset === 'bestiary' && <td className="hidden p-3 md:table-cell">{formatCR(item.cr)}</td>}
       <td className="p-3 text-right text-muted">{item.page ?? '—'}</td>
     </tr>
   )

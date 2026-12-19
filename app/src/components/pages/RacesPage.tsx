@@ -37,7 +37,7 @@ export function RacesPage() {
         const preview = stripMarkup(r.entries?.[0] || "")
         return [
           r.name.toLocaleLowerCase("pt-BR"),
-          r.source.toLocaleLowerCase("pt-BR"),
+          (r.source || "").toLocaleLowerCase("pt-BR"),
           preview.toLocaleLowerCase("pt-BR"),
         ].some((v) => v.includes(q))
       })

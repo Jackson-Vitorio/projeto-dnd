@@ -36,7 +36,7 @@ export function ClassesPage() {
         const preview = stripMarkup(c.entries?.[0] || "")
         return [
           c.name.toLocaleLowerCase("pt-BR"),
-          c.source.toLocaleLowerCase("pt-BR"),
+          (c.source || "").toLocaleLowerCase("pt-BR"),
           preview.toLocaleLowerCase("pt-BR"),
         ].some((v) => v.includes(q))
       })

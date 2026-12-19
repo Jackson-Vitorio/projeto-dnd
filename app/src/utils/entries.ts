@@ -1,5 +1,3 @@
-import type { ReactNode } from "react"
-
 export interface EntryObject {
   type?: string
   name?: string
@@ -26,15 +24,6 @@ export type EntryNode = string | number | EntryObject | EntryNode[] | null | und
 const TAG_RE = /\{@([\w]+)([^}]*)\}/g
 const INLINE_OPEN_RE = /\{([#iub])\}/g
 const INLINE_CLOSE_RE = /\{[\/#iub]\}/g
-
-function stripInlineTags(text: string): string {
-  return text
-    .replace(INLINE_OPEN_RE, "")
-    .replace(INLINE_CLOSE_RE, "")
-    .replace(/\s+/g, " ")
-    .trim()
-}
-
 
 export function stripMarkupSafe(value: unknown): string {
   if (value == null) return ""
@@ -107,19 +96,35 @@ export function stripMarkupSafe(value: unknown): string {
 }
 
 
-export function toPlainText(entry: EntryNode): string {
+/** Texto de uma rolagem de célula de tabela: {min,max} ou {exact}. */
+export function rollText(roll: unknown): string {
+  if (roll == null) return ""
+  if (typeof roll === "string" || typeof roll === "number") return String(roll)
+  const r = roll as { min?: number; max?: number; exact?: number }
+  if (r.exact != null) return String(r.exact)
+  if (r.min != null && r.max != null) return r.min === r.max ? String(r.min) : `${r.min}–${r.max}`
+  if (r.min != null) return `${r.min}+`
+  if (r.max != null) return `até ${r.max}`
+  return ""
+}
+
+export function toPlainText(entry: EntryNode, depth = 0): string {
   if (entry == null) return ""
   if (typeof entry === "string" || typeof entry === "number") {
     return stripMarkupSafe(entry)
   }
+  if (depth > 25) return ""
   if (Array.isArray(entry)) {
-    return entry.map(toPlainText).filter(Boolean).join("\n")
+    return entry.map((e) => toPlainText(e, depth + 1)).filter(Boolean).join("\n")
   }
+  if (typeof entry !== "object") return ""
 
   const obj = entry as EntryObject
 
   if (obj.roll) {
-    return toPlainText(obj.roll)
+    const text = rollText(obj.roll)
+    const rest = obj.entry != null ? toPlainText(obj.entry, depth + 1) : ""
+    return [text, rest].filter(Boolean).join(" ")
   }
 
   if (obj.type === "table") {

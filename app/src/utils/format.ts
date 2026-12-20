@@ -117,3 +117,54 @@ export function formatSpeed(speed: { walk?: number; fly?: number; swim?: number;
   if (speed.burrow) parts.push(`escavação ${speed.burrow} ft.`)
   return parts.join(', ') || '—'
 }
+
+// ── Moeda ──
+export function formatCurrency(value: { cp?: number; sp?: number; ep?: number; gp?: number; pp?: number }): string {
+  const parts: string[] = []
+  if ((value.pp || 0) > 0) parts.push(`${value.pp} pp`)
+  if ((value.gp || 0) > 0) parts.push(`${value.gp} gp`)
+  if ((value.ep || 0) > 0) parts.push(`${value.ep} ep`)
+  if ((value.sp || 0) > 0) parts.push(`${value.sp} sp`)
+  if ((value.cp || 0) > 0) parts.push(`${value.cp} cp`)
+  return parts.length ? parts.join(' + ') : '0 gp'
+}
+
+export function coinsToGp(coins: { cp?: number; sp?: number; ep?: number; gp?: number; pp?: number }): number {
+  return ((coins.cp || 0) / 100) + ((coins.sp || 0) / 10) + ((coins.ep || 0) / 2) + (coins.gp || 0) + ((coins.pp || 0) * 10)
+}
+
+export function gpToCoins(gp: number): { cp: number; sp: number; ep: number; gp: number; pp: number } {
+  const totalCents = Math.round(gp * 100)
+  const pp = Math.floor(totalCents / 1000)
+  const remainder = totalCents % 1000
+  const gpPart = Math.floor(remainder / 100)
+  const rem2 = remainder % 100
+  const ep = Math.floor(rem2 / 20)
+  const rem3 = rem2 % 20
+  const sp = Math.floor(rem3 / 10)
+  const cp = rem3 % 10
+  return { cp, sp, ep, gp: gpPart, pp }
+}
+
+// ── Dados ──
+export function formatDice(dice: string): string {
+  return dice.replace(/\d+d\d+/gi, (m) => `d${m.split('d')[1]}`)
+}
+
+export function formatDamage(damage: string): string {
+  return damage
+}
+
+// ── Utilitários gerais ──
+export function capitalize(text: string): string {
+  if (!text) return text
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+export function formatDate(timestamp: number): string {
+  return new Date(timestamp).toLocaleString('pt-BR')
+}
+
+export function pluralize(count: number, singular: string, plural?: string): string {
+  return count === 1 ? singular : (plural || `${singular}s`)
+}

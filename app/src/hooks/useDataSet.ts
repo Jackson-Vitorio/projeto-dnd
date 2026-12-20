@@ -34,3 +34,9 @@ export function useDataSet<T extends BaseEntry>(dataset?: DataSetName) {
 
   return { items, ...state, reload: load }
 }
+
+/** Carrega um único item de um dataset (útil para páginas de detalhe sob demanda). */
+export async function loadSingleDataSetItem<T extends BaseEntry>(name: DataSetName, itemName: string): Promise<T | null> {
+  const items = await loadDataSetItems<T>(name)
+  return items.find((item) => item.name === itemName) ?? null
+}

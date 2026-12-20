@@ -170,6 +170,85 @@ export interface Item extends BaseEntry {
   url?: string
 }
 
+// ── Currency ──
+export interface Coin {
+  cp?: number
+  sp?: number
+  ep?: number
+  gp?: number
+  pp?: number
+}
+
+export interface CurrencyValue {
+  cp: number
+  sp: number
+  ep: number
+  gp: number
+  pp: number
+  totalGp: number
+}
+
+// ── Equipment / Inventory ──
+export interface InventoryItem extends Item {
+  quantity?: number
+  equipped?: boolean
+  attuned?: boolean
+}
+
+// ── Character (persisted in localStorage) ──
+export interface CharacterAbilityScores {
+  str: number
+  dex: number
+  con: number
+  int: number
+  wis: number
+  cha: number
+}
+
+export interface CharacterHitPoints {
+  max: number
+  current: number
+  temp: number
+}
+
+export interface CharacterSpellSlots {
+  [level: number]: number
+}
+
+export interface Character {
+  id: string
+  name: string
+  playerName: string
+  alignment: string
+  race: Record<string, any> | null
+  raceSource: string | null
+  className: string
+  classSource: string | null
+  subclass: string | null
+  subclassSource: string | null
+  background: string | null
+  backgroundSource: string | null
+  level: number
+  scores: CharacterAbilityScores
+  rawScores: CharacterAbilityScores
+  hp: CharacterHitPoints
+  spellSlotsUsed: CharacterSpellSlots
+  extraChoices: Record<string, string>
+  speed: number
+  proficiencies: string[]
+  skillExpertise: string[]
+  languages: string[]
+  inventory: InventoryItem[]
+  manualEdits: Record<string, string | number | boolean>
+  personality?: string
+  ideals?: string
+  bonds?: string
+  flaws?: string
+  notes?: string
+  createdAt: number
+  updatedAt: number
+}
+
 // ── Classes ──
 export interface ClassFeature extends BaseEntry {
   entries?: string[]

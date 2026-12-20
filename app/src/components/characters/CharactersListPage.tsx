@@ -1,6 +1,6 @@
-import { useState } from "react"
+import { useCallback, useState } from "react"
 import { Plus, Trash2 } from "lucide-react"
-import { CharactersStore } from "@/data/characters/store"
+import { CharactersStore } from "@/data/characters/characters-store"
 import { ABILITY_ABVS, ABILITY_SHORT, calcMod, calcProfBonus } from "@/data/characters/constants"
 import { armorClass, hitPoints, totalScore } from "@/data/characters/compendium"
 import { useNavigate } from "react-router-dom"
@@ -9,20 +9,29 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 
 export function CharactersListPage() {
-  const [chars, setChars] = useState<Record<string, any>[]>(CharactersStore.getAll())
+  const [chars, setChars] = useState<ReturnType<typeof CharactersStore.getAll>>(CharactersStore.getAll())
   const [search, setSearch] = useState("")
+  const [sortBy, setSortBy] = useState<"name" | "level" | "updated">("name")
   const navigate = useNavigate()
 
-  const filtered = chars.filter((c) => {
+  const filtered = useCallback(() => {
+    let result = [...chars]
     const q = search.toLowerCase()
-    return c.name?.toLowerCase().includes(q)
-  })
+    result = result.filter((c) => c.name?.toLowerCase().includes(q))
+    result.sort((a, b) => {
+      if (sortBy === "name") return String(a.name).localeCompare(String(b.name), "pt-BR")
+      if (sortBy === "level") return Number(b.level || 1) - Number(a.level || 1)
+      if (sortBy === "updated") return Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0)
+      return 0
+    })
+    return result
+  }, [chars, search, sortBy])
 
   function handleNew() {
     navigate("/characters/create")
   }
 
-  function handleOpen(char: Record<string, any>) {
+  function handleOpen(char: ReturnType<typeof CharactersStore.getAll>[number]) {
     navigate(`/characters/${char.id}`)
   }
 
@@ -34,6 +43,31 @@ export function CharactersListPage() {
     }
   }
 
+  function handleExport() {
+    const json = CharactersStore.export()
+    const blob = new Blob([json], { type: "application/json" })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = `personagens-dnd-${Date.now()}.json`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  function handleImport(file: File) {
+    const reader = new FileReader()
+    reader.onload = (e) => {
+      try {
+        const result = CharactersStore.import(e.target?.result as string)
+        setChars(CharactersStore.getAll())
+        alert(`${result.length} personagem(s) importado(s) com sucesso.`)
+      } catch (err) {
+        alert("Falha ao importar: " + (err instanceof Error ? err.message : String(err)))
+      }
+    }
+    reader.readAsText(file)
+  }
+
   return (
     <div className="p-4 max-w-5xl mx-auto">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
@@ -41,21 +75,46 @@ export function CharactersListPage() {
           <h1 className="text-2xl font-bold text-fg">Suas Fichas</h1>
           <p className="text-muted">Gerencie seus personagens de D&D 5e</p>
         </div>
-        <div className="flex gap-2">
-          <input
-            type="text"
-            placeholder="Buscar personagens..."
-            className="input-bordered"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+        <div className="flex flex-col md:flex-row gap-2">
+          <div className="relative w-64 md:w-80">
+            <input
+              type="text"
+              placeholder="Buscar personagens..."
+              className="input-bordered w-full pr-10"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as any)}
+            className="input-bordered text-sm"
+          >
+            <option value="name">Nome (A-Z)</option>
+            <option value="level">Nível (desc.)</option>
+            <option value="updated">Atualizado recentemente</option>
+          </select>
           <Button onClick={handleNew}>
             <Plus className="w-4 h-4 mr-2" /> Nova Ficha
           </Button>
+          <div className="flex gap-1">
+            <Button variant="outline" size="sm" onClick={handleExport}>
+              Exportar
+            </Button>
+            <label className="relative overflow-hidden cursor-pointer align-middle">
+              <span>Importar</span>
+              <input
+                type="file"
+                accept=".json"
+                className="sr-only absolute w-0 h-0"
+                onChange={(e) => e.target.files && handleImport(e.target.files[0])}
+              />
+            </label>
+          </div>
         </div>
       </div>
 
-      {filtered.length === 0 ? (
+      {filtered().length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-muted">
           <h3 className="text-lg font-medium">Nenhuma ficha encontrada</h3>
           <p className="text-sm">Crie seu primeiro personagem de D&D 5e!</p>
@@ -65,7 +124,7 @@ export function CharactersListPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filtered.map((char) => {
+          {filtered().map((char) => {
             const hpMax = hitPoints(char.className, char.level || 1, totalScore(char, "con"))
             const der = {
               ac: armorClass(char),

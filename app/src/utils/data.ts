@@ -1,4 +1,4 @@
-import type { BaseEntry } from '@/types'
+import type { BaseEntry, FiltersState } from '@/types'
 
 const DATA_BASE = '/data'
 
@@ -75,16 +75,26 @@ export const DATASETS: Record<DataSetName, DataSetMeta> = {
   vehicles: { name: 'vehicles', label: 'Veículos', singularLabel: 'Veículo', file: 'vehicles.json', itemKeys: ['vehicle', 'vehicleUpgrade'], strategy: 'single' },
 }
 
-const cache = new Map<string, unknown>()
+interface CacheEntry<T> {
+  data: T
+  timestamp: number
+  ttl: number
+}
 
-export async function fetchJson<T = unknown>(path: string): Promise<T> {
-  if (cache.has(path)) return cache.get(path) as T
+const cache = new Map<string, CacheEntry<unknown>>()
+const CACHE_TTL = 5 * 60 * 1000 // 5 minutos
+
+export async function fetchJson<T = unknown>(path: string, options?: { ttl?: number }): Promise<T> {
+  const ttl = options?.ttl ?? CACHE_TTL
+  const now = Date.now()
+  const cached = cache.get(path)
+  if (cached && now - cached.timestamp < cached.ttl) return cached.data as T
 
   const response = await fetch(`${DATA_BASE}/${path.replace(/^\//, '')}`, { cache: 'force-cache' })
   if (!response.ok) throw new Error(`Falha ao carregar ${path}: ${response.status} ${response.statusText}`)
 
   const data = (await response.json()) as T
-  cache.set(path, data)
+  cache.set(path, { data, timestamp: now, ttl })
   return data
 }
 
@@ -154,4 +164,26 @@ export function getAllDataSetNames(): DataSetName[] {
 
 export function clearDataCache() {
   cache.clear()
+}
+
+/** Aplica filtros genéricos a uma lista de itens. */
+export function applyFilters<T extends BaseEntry>(items: T[], filters: Partial<FiltersState>): T[] {
+  return items.filter((item) => {
+    if (filters.search) {
+      const q = filters.search.toLocaleLowerCase('pt-BR')
+      const haystack = `${item.name} ${item.source || ''} ${item.page ?? ''}`.toLocaleLowerCase('pt-BR')
+      if (!haystack.includes(q)) return false
+    }
+    if (filters.source?.length && !filters.source.includes(item.source || '')) return false
+    return true
+  })
+}
+
+/** Paginação simples para listas de itens. */
+export function paginate<T>(items: T[], page: number, pageSize: number): { items: T[]; total: number; totalPages: number } {
+  const total = items.length
+  const totalPages = Math.ceil(total / pageSize)
+  const start = (page - 1) * pageSize
+  const end = start + pageSize
+  return { items: items.slice(start, end), total, totalPages }
 }

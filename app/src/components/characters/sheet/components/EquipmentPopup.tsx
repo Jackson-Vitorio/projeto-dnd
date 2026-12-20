@@ -9,13 +9,13 @@ export interface EquipmentItem {
 }
 
 interface EquipmentPopupProps {
-  open: { index: number; item: EquipmentItem } | null
+  open: { index: number; item: Any } | null
   onClose: () => void
   onSave: (patch: Any) => void
   onDelete: () => void
   itemType: 'weapon' | 'armor' | 'shield' | 'item'
-  itemsData: EquipmentItem[]
-  working: EquipmentItem
+  itemsData: Any[]
+  working: Any
   equipped: boolean
   setWorking: (v: any) => void
   setEquipped: (v: boolean) => void

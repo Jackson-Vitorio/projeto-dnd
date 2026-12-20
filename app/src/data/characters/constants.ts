@@ -197,6 +197,8 @@ export function createDefaultCharacter() {
 		languages: [],
 		proficiencies: [],
 		weapons: [],
+		armors: [],
+		shields: [],
 		armor: null,
 		items: [],
 		spells: [],

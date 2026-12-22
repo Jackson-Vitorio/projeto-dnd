@@ -82,3 +82,11 @@ Requisitos:
 - O parser de equipamento inicial (`parseStartingEquipment`) faz matching por nome em `items-base.json` - pode precisar de melhorias para lidar com escolhas complexas (ex: "arma marcial")
 - `armorClass()` em `compendium.ts` calcula CA baseada em `char.armor.type` (LA/MA/HA) + DEX + escudo
 - Tipos de armadura no 5etools: `LA` (Leve), `MA` (Média), `HA` (Pesada), `S` (Escudo)
+## Ficha de personagem (arquitetura atual, dez/2026)
+- **Store único**: `app/src/data/characters/store.ts` (chave `5etools_characters`). NÃO crie outro store: antes havia dois (chaves diferentes) e a lista não via as fichas. Lê/normaliza fichas antigas (`normalizeCharacter`) e migra a chave legada `projeto-dnd_characters`. Falha de gravação dispara o evento `characters:save-error` (a ficha mostra um aviso).
+- **Ficha** (`CharacterSheetPage.tsx` + pasta `sheet/`): `context.ts` (valores efetivos: `buildSheet`), `calc.ts` (funções puras), `roller.tsx` (popup de rolagem: crítico=verde, falha crítica=vermelho, normal=cor do tema; vantagem/desvantagem), `EditPopup.tsx`, `LevelPopup.tsx` (muda o nível de verdade), `SubTabs.tsx` (subabas aninhadas), `tabs/*` (Combate, Resumo, Perícias, Magias, Características, Equipamento, Notas).
+- **Edições manuais** (`manualEdits`): só valem e só ficam coloridas se forem DIFERENTES do valor calculado; atributo editado (`attr_x`) alimenta `totalScore`. PV editado vira `hp.current`/`hp.maxOverride`.
+- **CA** vem das listas `armors`/`shields` (item `equipped`, um de cada); `compendium.armorClass`.
+- **Bônus de atributo**: `compendium.abilityOptions(origem, modo)` normaliza as chaves traduzidas dos JSONs (`golpe`=con, `interno`=int, `sabia`=wis, `você`=cha) e trata raças `lineage` (escolha livre) e antecedentes 2024 (dois modos).
+- **Equipamento**: modelo `weapons[]`, `armors[]`, `shields[]`, `items[]` (com `quantity`), `currency {pp,gp,ep,sp,cp}`. Itens oficiais vêm de `data/characters/catalog.ts` (`loadItems`).
+- Layout: nada pode arrastar para o lado (`overflow-x: hidden` global e `.sheet-root { touch-action: pan-y }`).

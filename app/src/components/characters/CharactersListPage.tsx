@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react"
 import { Plus, Trash2 } from "lucide-react"
-import { CharactersStore } from "@/data/characters/characters-store"
+import { CharactersStore } from "@/data/characters/store"
 import { ABILITY_ABVS, ABILITY_SHORT, calcMod, calcProfBonus } from "@/data/characters/constants"
 import { armorClass, hitPoints, totalScore } from "@/data/characters/compendium"
 import { useNavigate } from "react-router-dom"

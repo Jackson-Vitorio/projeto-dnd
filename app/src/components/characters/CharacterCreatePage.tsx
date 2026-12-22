@@ -101,13 +101,15 @@ export function CharacterCreatePage() {
   const [rolls, setRolls] = useState<number[]>([])
   const [raceChoices, setRaceChoices] = useState<string[]>([])
   const [bgChoices, setBgChoices] = useState<string[]>([])
+  const [raceMode, setRaceMode] = useState(0)
+  const [bgMode, setBgMode] = useState(0)
   const [skills, setSkills] = useState<string[]>([])
   const [extraChoices, setExtraChoices] = useState<Record<string, string>>({})
 
   const pool = method === "standard" ? STANDARD_ARRAY : rolls
   const base = (a: string) => method === "pointbuy" ? bought[a] : assigned[a] === null ? 10 : pool[assigned[a]!]
-  const raceAbility = abilityOptions(race)
-  const bgAbility = abilityOptions(background)
+  const raceAbility = abilityOptions(race, raceMode)
+  const bgAbility = abilityOptions(background, bgMode)
   const bonus = (a: string) =>
     (raceAbility.fixed[a] || 0) + (bgAbility.fixed[a] || 0) +
     raceAbility.picks.reduce((sum, p, i) => sum + (raceChoices[i] === a ? p.amount : 0), 0) +
@@ -161,15 +163,35 @@ export function CharacterCreatePage() {
     navigate(`/characters/${char.id}`)
   }
 
-  const choiceRows = (picks: { from: string[]; amount: number }[], values: string[], set: (v: string[]) => void, origin: string) =>
-    picks.map((p, i) => (
-      <Field key={origin + i} label={`Bônus +${p.amount} (${origin})`}>
-        <select className={FIELD} value={values[i] || ""} onChange={(e) => { const next = [...values]; next[i] = e.target.value; set(next) }}>
-          <option value="">Selecione</option>
-          {p.from.map((a) => <option key={a} value={a} disabled={values.some((v, j) => v === a && j !== i)}>{short(a)}</option>)}
-        </select>
-      </Field>
-    ))
+  const signedN = (n: number) => `${n > 0 ? "+" : ""}${n}`
+  const originBonus = (title: string, selected: boolean, opts: ReturnType<typeof abilityOptions>, values: string[], setValues: (v: string[]) => void, setMode: (m: number) => void) => {
+    const fixedText = Object.entries(opts.fixed).map(([a, n]) => `${short(a)} ${signedN(n)}`).join(", ")
+    const pending = opts.picks.length > 0 && opts.picks.filter((_, i) => values[i]).length < opts.picks.length
+    return (
+      <div className="border border-white/10 rounded-lg p-3 space-y-2" data-testid={`bonus-${title}`}>
+        <p className="text-sm font-semibold text-fg">Bônus de atributo: {title}</p>
+        {!selected && <p className="text-sm text-muted">Escolha {title === "raça" ? "uma raça" : "um antecedente"} primeiro.</p>}
+        {selected && fixedText && <p className="text-sm text-fg">Fixo: {fixedText}</p>}
+        {selected && opts.modes.length > 1 && (
+          <Field label="Distribuição">
+            <select className={FIELD} value={opts.mode} onChange={(e) => { setMode(Number(e.target.value)); setValues([]) }}>
+              {opts.modes.map((m, i) => <option key={i} value={i}>{m}</option>)}
+            </select>
+          </Field>
+        )}
+        {selected && opts.picks.map((p, i) => (
+          <Field key={title + i} label={`Bônus +${p.amount} (${title})`}>
+            <select className={FIELD} value={values[i] || ""} onChange={(e) => { const next = [...values]; next[i] = e.target.value; setValues(next) }}>
+              <option value="">Selecione</option>
+              {p.from.map((a) => <option key={a} value={a} disabled={values.some((v, j) => v === a && j !== i)}>{short(a)}</option>)}
+            </select>
+          </Field>
+        ))}
+        {selected && !fixedText && opts.picks.length === 0 && <p className="text-sm text-muted">Esta origem não concede bônus de atributo.</p>}
+        {selected && pending && <p className="text-xs text-danger">Escolhas pendentes: faltam {opts.picks.length - opts.picks.filter((_, i) => values[i]).length}.</p>}
+      </div>
+    )
+  }
 
   return (
     <div className="max-w-3xl mx-auto p-4 space-y-4">
@@ -195,7 +217,7 @@ export function CharacterCreatePage() {
       </div>)}
 
       {step === 1 && (<div className="space-y-3">
-        <PickerGrouped label="Raça" list={races.value} value={race} onPick={(v) => { setRace(v); setRaceChoices([]) }} />
+        <PickerGrouped label="Raça" list={races.value} value={race} onPick={(v) => { setRace(v); setRaceChoices([]); setRaceMode(0) }} />
         {race && <p className="text-sm text-fg">Deslocamento: {raceSpeed(race)} pés</p>}
         <Details entries={race?.entries} />
       </div>)}
@@ -207,7 +229,7 @@ export function CharacterCreatePage() {
       </div>)}
 
       {step === 3 && (<div className="space-y-3">
-        <PickerGrouped label="Antecedente" list={backgrounds.value} value={background} onPick={(v) => { setBackground(v); setBgChoices([]) }} />
+        <PickerGrouped label="Antecedente" list={backgrounds.value} value={background} onPick={(v) => { setBackground(v); setBgChoices([]); setBgMode(0) }} />
         <Details entries={background?.entries} />
       </div>)}
 
@@ -231,6 +253,7 @@ export function CharacterCreatePage() {
               <div key={a} className="border border-white/10 rounded-lg p-2 text-center space-y-1">
                 <div className="text-xs text-muted">{short(a)}</div>
                 <div className="font-mono text-xl font-bold">{total} <span className="text-sm">({calcMod(total) >= 0 ? "+" : ""}{calcMod(total)})</span></div>
+                {bonus(a) !== 0 && <div className="text-xs text-accent">base {base(a)} {signedN(bonus(a))}</div>}
                 {method === "pointbuy" ? (
                   <div className="flex justify-center gap-2">
                     <Button size="sm" variant="outline" disabled={bought[a] <= 8} onClick={() => setBought({ ...bought, [a]: bought[a] - 1 })}>-</Button>
@@ -249,8 +272,8 @@ export function CharacterCreatePage() {
             )
           })}
         </div>
-        {choiceRows(raceAbility.picks, raceChoices, setRaceChoices, "raça")}
-        {choiceRows(bgAbility.picks, bgChoices, setBgChoices, "antecedente")}
+        {originBonus("raça", !!race, raceAbility, raceChoices, setRaceChoices, setRaceMode)}
+        {originBonus("antecedente", !!background, bgAbility, bgChoices, setBgChoices, setBgMode)}
       </div>)}
 
       {step === 5 && (<div className="space-y-3">

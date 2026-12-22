@@ -1,0 +1,3517 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index e74cdc5..61a8d70 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -81,4 +81,12 @@ Requisitos:
+ 
+ - O parser de equipamento inicial (`parseStartingEquipment`) faz matching por nome em `items-base.json` - pode precisar de melhorias para lidar com escolhas complexas (ex: "arma marcial")
+ - `armorClass()` em `compendium.ts` calcula CA baseada em `char.armor.type` (LA/MA/HA) + DEX + escudo
+-- Tipos de armadura no 5etools: `LA` (Leve), `MA` (Média), `HA` (Pesada), `S` (Escudo)
+\ No newline at end of file
++- Tipos de armadura no 5etools: `LA` (Leve), `MA` (Média), `HA` (Pesada), `S` (Escudo)
++## Ficha de personagem (arquitetura atual, dez/2026)
++- **Store único**: `app/src/data/characters/store.ts` (chave `5etools_characters`). NÃO crie outro store: antes havia dois (chaves diferentes) e a lista não via as fichas. Lê/normaliza fichas antigas (`normalizeCharacter`) e migra a chave legada `projeto-dnd_characters`. Falha de gravação dispara o evento `characters:save-error` (a ficha mostra um aviso).
++- **Ficha** (`CharacterSheetPage.tsx` + pasta `sheet/`): `context.ts` (valores efetivos: `buildSheet`), `calc.ts` (funções puras), `roller.tsx` (popup de rolagem: crítico=verde, falha crítica=vermelho, normal=cor do tema; vantagem/desvantagem), `EditPopup.tsx`, `LevelPopup.tsx` (muda o nível de verdade), `SubTabs.tsx` (subabas aninhadas), `tabs/*` (Combate, Resumo, Perícias, Magias, Características, Equipamento, Notas).
++- **Edições manuais** (`manualEdits`): só valem e só ficam coloridas se forem DIFERENTES do valor calculado; atributo editado (`attr_x`) alimenta `totalScore`. PV editado vira `hp.current`/`hp.maxOverride`.
++- **CA** vem das listas `armors`/`shields` (item `equipped`, um de cada); `compendium.armorClass`.
++- **Bônus de atributo**: `compendium.abilityOptions(origem, modo)` normaliza as chaves traduzidas dos JSONs (`golpe`=con, `interno`=int, `sabia`=wis, `você`=cha) e trata raças `lineage` (escolha livre) e antecedentes 2024 (dois modos).
++- **Equipamento**: modelo `weapons[]`, `armors[]`, `shields[]`, `items[]` (com `quantity`), `currency {pp,gp,ep,sp,cp}`. Itens oficiais vêm de `data/characters/catalog.ts` (`loadItems`).
++- Layout: nada pode arrastar para o lado (`overflow-x: hidden` global e `.sheet-root { touch-action: pan-y }`).
+diff --git a/app/index.html b/app/index.html
+index 68c96ce..8f2c175 100755
+--- a/app/index.html
++++ b/app/index.html
+@@ -3,7 +3,7 @@
+   <head>
+     <meta charset="UTF-8" />
+     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
++    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+     <meta name="theme-color" content="#006bc4" />
+     <title>projeto-dnd - Ferramentas D&D 5e</title>
+   </head>
+diff --git a/app/src/components/characters/CharacterCreatePage.tsx b/app/src/components/characters/CharacterCreatePage.tsx
+index 2c077d9..b9b523d 100644
+--- a/app/src/components/characters/CharacterCreatePage.tsx
++++ b/app/src/components/characters/CharacterCreatePage.tsx
+@@ -101,13 +101,15 @@ export function CharacterCreatePage() {
+   const [rolls, setRolls] = useState<number[]>([])
+   const [raceChoices, setRaceChoices] = useState<string[]>([])
+   const [bgChoices, setBgChoices] = useState<string[]>([])
++  const [raceMode, setRaceMode] = useState(0)
++  const [bgMode, setBgMode] = useState(0)
+   const [skills, setSkills] = useState<string[]>([])
+   const [extraChoices, setExtraChoices] = useState<Record<string, string>>({})
+ 
+   const pool = method === "standard" ? STANDARD_ARRAY : rolls
+   const base = (a: string) => method === "pointbuy" ? bought[a] : assigned[a] === null ? 10 : pool[assigned[a]!]
+-  const raceAbility = abilityOptions(race)
+-  const bgAbility = abilityOptions(background)
++  const raceAbility = abilityOptions(race, raceMode)
++  const bgAbility = abilityOptions(background, bgMode)
+   const bonus = (a: string) =>
+     (raceAbility.fixed[a] || 0) + (bgAbility.fixed[a] || 0) +
+     raceAbility.picks.reduce((sum, p, i) => sum + (raceChoices[i] === a ? p.amount : 0), 0) +
+@@ -161,15 +163,35 @@ export function CharacterCreatePage() {
+     navigate(`/characters/${char.id}`)
+   }
+ 
+-  const choiceRows = (picks: { from: string[]; amount: number }[], values: string[], set: (v: string[]) => void, origin: string) =>
+-    picks.map((p, i) => (
+-      <Field key={origin + i} label={`Bônus +${p.amount} (${origin})`}>
+-        <select className={FIELD} value={values[i] || ""} onChange={(e) => { const next = [...values]; next[i] = e.target.value; set(next) }}>
+-          <option value="">Selecione</option>
+-          {p.from.map((a) => <option key={a} value={a} disabled={values.some((v, j) => v === a && j !== i)}>{short(a)}</option>)}
+-        </select>
+-      </Field>
+-    ))
++  const signedN = (n: number) => `${n > 0 ? "+" : ""}${n}`
++  const originBonus = (title: string, selected: boolean, opts: ReturnType<typeof abilityOptions>, values: string[], setValues: (v: string[]) => void, setMode: (m: number) => void) => {
++    const fixedText = Object.entries(opts.fixed).map(([a, n]) => `${short(a)} ${signedN(n)}`).join(", ")
++    const pending = opts.picks.length > 0 && opts.picks.filter((_, i) => values[i]).length < opts.picks.length
++    return (
++      <div className="border border-white/10 rounded-lg p-3 space-y-2" data-testid={`bonus-${title}`}>
++        <p className="text-sm font-semibold text-fg">Bônus de atributo: {title}</p>
++        {!selected && <p className="text-sm text-muted">Escolha {title === "raça" ? "uma raça" : "um antecedente"} primeiro.</p>}
++        {selected && fixedText && <p className="text-sm text-fg">Fixo: {fixedText}</p>}
++        {selected && opts.modes.length > 1 && (
++          <Field label="Distribuição">
++            <select className={FIELD} value={opts.mode} onChange={(e) => { setMode(Number(e.target.value)); setValues([]) }}>
++              {opts.modes.map((m, i) => <option key={i} value={i}>{m}</option>)}
++            </select>
++          </Field>
++        )}
++        {selected && opts.picks.map((p, i) => (
++          <Field key={title + i} label={`Bônus +${p.amount} (${title})`}>
++            <select className={FIELD} value={values[i] || ""} onChange={(e) => { const next = [...values]; next[i] = e.target.value; setValues(next) }}>
++              <option value="">Selecione</option>
++              {p.from.map((a) => <option key={a} value={a} disabled={values.some((v, j) => v === a && j !== i)}>{short(a)}</option>)}
++            </select>
++          </Field>
++        ))}
++        {selected && !fixedText && opts.picks.length === 0 && <p className="text-sm text-muted">Esta origem não concede bônus de atributo.</p>}
++        {selected && pending && <p className="text-xs text-danger">Escolhas pendentes: faltam {opts.picks.length - opts.picks.filter((_, i) => values[i]).length}.</p>}
++      </div>
++    )
++  }
+ 
+   return (
+     <div className="max-w-3xl mx-auto p-4 space-y-4">
+@@ -195,7 +217,7 @@ export function CharacterCreatePage() {
+       </div>)}
+ 
+       {step === 1 && (<div className="space-y-3">
+-        <PickerGrouped label="Raça" list={races.value} value={race} onPick={(v) => { setRace(v); setRaceChoices([]) }} />
++        <PickerGrouped label="Raça" list={races.value} value={race} onPick={(v) => { setRace(v); setRaceChoices([]); setRaceMode(0) }} />
+         {race && <p className="text-sm text-fg">Deslocamento: {raceSpeed(race)} pés</p>}
+         <Details entries={race?.entries} />
+       </div>)}
+@@ -207,7 +229,7 @@ export function CharacterCreatePage() {
+       </div>)}
+ 
+       {step === 3 && (<div className="space-y-3">
+-        <PickerGrouped label="Antecedente" list={backgrounds.value} value={background} onPick={(v) => { setBackground(v); setBgChoices([]) }} />
++        <PickerGrouped label="Antecedente" list={backgrounds.value} value={background} onPick={(v) => { setBackground(v); setBgChoices([]); setBgMode(0) }} />
+         <Details entries={background?.entries} />
+       </div>)}
+ 
+@@ -231,6 +253,7 @@ export function CharacterCreatePage() {
+               <div key={a} className="border border-white/10 rounded-lg p-2 text-center space-y-1">
+                 <div className="text-xs text-muted">{short(a)}</div>
+                 <div className="font-mono text-xl font-bold">{total} <span className="text-sm">({calcMod(total) >= 0 ? "+" : ""}{calcMod(total)})</span></div>
++                {bonus(a) !== 0 && <div className="text-xs text-accent">base {base(a)} {signedN(bonus(a))}</div>}
+                 {method === "pointbuy" ? (
+                   <div className="flex justify-center gap-2">
+                     <Button size="sm" variant="outline" disabled={bought[a] <= 8} onClick={() => setBought({ ...bought, [a]: bought[a] - 1 })}>-</Button>
+@@ -249,8 +272,8 @@ export function CharacterCreatePage() {
+             )
+           })}
+         </div>
+-        {choiceRows(raceAbility.picks, raceChoices, setRaceChoices, "raça")}
+-        {choiceRows(bgAbility.picks, bgChoices, setBgChoices, "antecedente")}
++        {originBonus("raça", !!race, raceAbility, raceChoices, setRaceChoices, setRaceMode)}
++        {originBonus("antecedente", !!background, bgAbility, bgChoices, setBgChoices, setBgMode)}
+       </div>)}
+ 
+       {step === 5 && (<div className="space-y-3">
+diff --git a/app/src/components/characters/CharacterSheetPage.tsx b/app/src/components/characters/CharacterSheetPage.tsx
+index 5c9e49b..6c20806 100644
+--- a/app/src/components/characters/CharacterSheetPage.tsx
++++ b/app/src/components/characters/CharacterSheetPage.tsx
+@@ -1,783 +1,133 @@
+-import { useEffect, useRef, useState, type ReactNode } from "react"
+-import { useParams, useNavigate } from "react-router-dom"
+-import { CharactersStore } from "@/data/characters/store"
+-import {
+-  ABILITY_ABVS, ABILITY_SHORT, CLASS_HIT_DICE, CLASS_SAVES, SKILLS, SKILL_KEY_TO_PT,
+-  calcMod, calcProfBonus, ensureDefaultUnarmed, isAnyCaster,
+-} from "@/data/characters/constants"
+-import {
+-  armorClass, entryText, hitPoints, keyOf, loadClasses, spellSlots, totalScore, useLoad,
+-} from "@/data/characters/compendium"
++import { useCallback, useEffect, useMemo, useRef, useState } from "react"
++import { useNavigate, useParams } from "react-router-dom"
+ import { Button } from "@/components/ui/button"
+-import { EquipmentPopup } from "@/components/characters/sheet/components/EquipmentPopup"
+-import { CurrencyPopup } from "@/components/characters/sheet/components/CurrencyPopup"
+-
+-type Any = Record<string, any>
+-type Update = (patch: Any) => void
+-
+-const TABS = ["Combate", "Resumo", "Perícias", "Magias", "Características", "Equipamento", "Notas"]
+-const FIELD = "w-full border border-white/10 rounded px-2 py-2 bg-card text-fg"
+-const signed = (n: number) => (n >= 0 ? `+${n}` : String(n))
+-const LONG_PRESS_MS = 450
+-
+-/* ---------- toque curto vs longa pressão (segurar) ---------- */
+-function Pressable({ children, onTap, onLongPress, className }:{
+-  children: ReactNode; onTap?: () => void; onLongPress?: () => void; className?: string }) {
+-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+-  const longFired = useRef(false)
+-  const clear = () => { if (timer.current) { clearTimeout(timer.current); timer.current = null } }
+-  const begin = () => {
+-    longFired.current = false
+-    clear()
+-    timer.current = setTimeout(() => { timer.current = null; longFired.current = true; onLongPress?.() }, LONG_PRESS_MS)
+-  }
+-  // Soltar = toque (se não foi pressão longa). Sair do elemento ou o navegador cancelar (rolagem) NÃO conta como toque.
+-  const end = () => { const wasPending = timer.current !== null; clear(); if (wasPending && !longFired.current) onTap?.() }
+-  return (
+-    <div className={className} onPointerDown={begin} onPointerUp={end} onPointerLeave={clear} onPointerCancel={clear}>
+-      {children}
+-    </div>
+-  )
+-}
+-
+-/* ---------- Stat exibível e editável ---------- */
+-function Stat({ label, value, editable = false, onTap, onLongPress, edited }:{
+-  label: string; value: ReactNode; editable?: boolean; onTap?: () => void;
+-  onLongPress?: () => void; edited?: boolean }) {
+-  return (
+-    <Pressable onTap={onTap} onLongPress={editable ? onLongPress : undefined}
+-      className={`p-3 border border-white/10 rounded-lg bg-white/5 text-center flex flex-col items-center gap-1 cursor-pointer`}>
+-      <div className="text-xs text-muted">{label}</div>
+-      <div className={`font-mono font-bold ${edited ? 'text-accent' : 'text-fg'}`}>{value}</div>
+-    </Pressable>
+-  )
+-}
+-
+-/* ---------- popup de edição manual (segurar no valor) ---------- */
+-function EditPopup({ open, onClose, onSave, working, prof, exp, setWorking, setProf, setExp }:{
+-  open: { field: string; label: string; kind: string } | null;
+-  onClose: () => void; onSave: (patch: Any) => void;
+-  working: string; prof: boolean; exp: boolean;
+-  setWorking: (v: string) => void; setProf: (v: boolean) => void; setExp: (v: boolean) => void }) {
+-  if (!open) return null
+-  const isSkill = open.kind === "skill"
+-  return (
+-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
+-      <div className="bg-card border border-white/10 rounded-xl p-6 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+-        <h2 className="text-lg font-bold text-fg mb-4">Editar {open.label}</h2>
+-        <p className="text-xs text-muted mb-4">Valores editados manualmente ficam em destaque (azul).</p>
+-
+-        {isSkill && (
+-          <div className="space-y-4 mb-6">
+-            <label className="flex items-center gap-2 cursor-pointer select-none group">
+-              <input type="checkbox" className="rounded border-white/10 bg-card text-accent focus:ring-accent"
+-                defaultChecked={prof} onChange={(e) => setProf(e.target.checked)} />
+-              <span className="text-sm text-fg group-hover:text-accent transition-colors">Proficiente nesta perícia</span>
+-            </label>
+-            <label className="flex items-center gap-2 cursor-pointer select-none group">
+-              <input type="checkbox" className="rounded border-white/10 bg-card text-accent focus:ring-accent"
+-                defaultChecked={exp} onChange={(e) => setExp(e.target.checked)} />
+-              <span className="text-sm text-fg group-hover:text-accent transition-colors">Especialização (expertise)</span>
+-            </label>
+-          </div>
+-        )}
+-
+-        <div className="mb-6">
+-          <label className="block text-xs text-muted mb-1">Valor</label>
+-          <input className={FIELD} defaultValue={working} autoFocus onChange={(e) => setWorking(e.target.value)} />
+-        </div>
+-
+-        <div className="flex justify-end gap-2 mt-6">
+-          <Button variant="outline" onClick={onClose}>Cancelar</Button>
+-          <Button onClick={() => onSave({ field: open.field, value: working, kind: open.kind, prof, exp })}>
+-            Salvar
+-          </Button>
+-        </div>
+-      </div>
+-    </div>
+-  )
+-}
+-
+-
+-/* ---------- popup de subida de nível ---------- */
+-function LevelPopup({ open, onClose, char, cls, onChooseSubclass }:{
+-  open: { from: number; to: number } | null; onClose: () => void; char: Any; cls: Any | null | undefined;
+-  onChooseSubclass: (sub: Any) => void }) {
+-  if (!open) return null
+-  const { from, to } = open
+-  const hd = CLASS_HIT_DICE[char.className as keyof typeof CLASS_HIT_DICE] || 8
+-  const prof = calcProfBonus(to)
+-  const prevProf = calcProfBonus(from)
+-  const profChanged = prof !== prevProf
+-  const levelFeatures = (cls?.features || []).filter((f: Any) => f.level === to)
+-  const classSource = char.classSource || (cls?.source || "")
+-  const subs = (cls?.subclasses || []).filter((s: Any) => s.classSource === classSource || s.source === classSource)
+-  const hasSubclass = Boolean(char.subclass)
+-  const showSubclassPicker = !hasSubclass && subs.length > 0 && to >= 3
+-
++import { CharactersStore, SAVE_ERROR_EVENT } from "@/data/characters/store"
++import { ensureDefaultUnarmed, isAnyCaster } from "@/data/characters/constants"
++import { loadClasses, useLoad } from "@/data/characters/compendium"
++import { buildSheet, SheetContext, type EditSpec } from "./sheet/context"
++import { EditPopup } from "./sheet/EditPopup"
++import { LevelPopup } from "./sheet/LevelPopup"
++import { RollProvider, useRoll } from "./sheet/roller"
++import type { Any } from "./sheet/calc"
++import { CombatTab } from "./sheet/tabs/CombatTab"
++import { EquipmentTab } from "./sheet/tabs/EquipmentTab"
++import { FeaturesTab } from "./sheet/tabs/FeaturesTab"
++import { NotesTab } from "./sheet/tabs/NotesTab"
++import { SkillsTab } from "./sheet/tabs/SkillsTab"
++import { SpellsTab } from "./sheet/tabs/SpellsTab"
++import { SummaryTab } from "./sheet/tabs/SummaryTab"
++
++const TABS = ["Combate", "Resumo", "Perícias", "Magias", "Características", "Equipamento", "Notas"] as const
++type Tab = (typeof TABS)[number]
++
++function RollHistory() {
++  const { history, clearHistory } = useRoll()
+   return (
+-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
+-      <div className="bg-card border border-white/10 rounded-xl p-6 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+-        <h2 className="text-lg font-bold text-fg mb-2">Nível {to}</h2>
+-        <p className="text-xs text-muted mb-6">Você passou do nível {from} para o nível {to}. Confira o que ganhou.</p>
+-
+-        <div className="space-y-3 mb-6">
+-          <div className="border border-white/10 rounded p-3 bg-white/5">
+-            <div className="flex justify-between text-sm"><span>Dado de vida</span><span>d{hd}</span></div>
+-            <div className="flex justify-between text-sm mt-1"><span>PV ganhos (média)</span><span>{Math.ceil(hd / 2) + 1 + calcMod(totalScore(char, "con"))}</span></div>
+-            {profChanged && <div className="flex justify-between text-sm mt-1"><span>Bônus de proficiência</span><span>{signed(prof)}</span></div>}
+-          </div>
+-
+-          {levelFeatures.length > 0 && (
+-            <div>
+-              <p className="text-xs text-muted mb-2">Características da classe neste nível:</p>
+-              <div className="space-y-1">
+-                {levelFeatures.map((f: Any, i: number) => (
+-                  <details key={i} className="text-sm border border-white/10 rounded bg-white/5">
+-                    <summary className="cursor-pointer py-1 px-2 text-fg">{f.name}</summary>
+-                    <div className="mt-1 text-xs text-muted whitespace-pre-wrap">{entryText(f.entries) || ""}</div>
+-                  </details>
+-                ))}
+-              </div>
+-            </div>
+-          )}
+-
+-          {showSubclassPicker && (
+-            <div>
+-              <p className="text-xs text-muted mb-2">Escolha sua subclasse:</p>
+-              <div className="space-y-1">
+-                {subs.map((s: Any) => (
+-                  <button key={keyOf(s)} type="button" className="w-full text-left border border-white/10 rounded px-3 py-2 bg-card text-sm hover:bg-white/10 text-fg"
+-                    onClick={() => { onChooseSubclass(s); onClose() }}>
+-                    {s.name} <span className="text-xs text-muted">[{s.source || "?"}]</span>
+-                  </button>
+-                ))}
+-              </div>
+-            </div>
+-          )}
+-        </div>
+-
+-        <div className="flex justify-end gap-2 mt-6">
+-          <Button variant="outline" onClick={onClose}>Fechar</Button>
+-        </div>
++    <details className="rounded-lg border border-white/10 bg-white/5 p-2">
++      <summary className="cursor-pointer text-sm font-semibold text-muted">Histórico de rolagens ({history.length})</summary>
++      <div className="mt-2 flex flex-wrap gap-1 text-xs">
++        {history.map((r, i) => <span key={i} className="break-words rounded border border-white/5 bg-white/10 px-2 py-1">{r}</span>)}
++        {history.length === 0 && <span className="text-muted">Sem rolagens ainda</span>}
+       </div>
+-    </div>
++      {history.length > 0 && <Button size="sm" variant="outline" className="mt-2" onClick={clearHistory}>Limpar</Button>}
++    </details>
+   )
+ }
+ 
+-
+ export function CharacterSheetPage() {
+   const { id } = useParams<{ id: string }>()
+   const navigate = useNavigate()
+   const [char, setChar] = useState<Any | null>(null)
+-  const [tab, setTab] = useState("Combate")
+-  const [rollHistory, setRollHistory] = useState<string[]>([])
+-  const [editOpen, setEditOpen] = useState<{ field: string; label: string; kind: string } | null>(null)
+-  const [levelPopup, setLevelPopup] = useState<{ from: number; to: number } | null>(null)
+-  const [editWorking, setEditWorking] = useState("")
+-  const [editProf, setEditProf] = useState(false)
+-  const [editExp, setEditExp] = useState(false)
++  const charRef = useRef<Any | null>(null)
++  const [tab, setTab] = useState<Tab>("Combate")
++  const [edit, setEdit] = useState<EditSpec | null>(null)
++  const [levelTo, setLevelTo] = useState<number | null>(null)
++  const [saveError, setSaveError] = useState("")
+   const classes = useLoad(loadClasses)
+ 
+-  /* ---------- estado de equipamentos ---------- */
+-  const [armors, setArmors] = useState<Any[]>(char?.armors || [])
+-  const [shields, setShields] = useState<Any[]>(char?.shields || [])
+-  const [weapons, setWeapons] = useState<Any[]>(char?.weapons || [])
+-  const [weaponPopup, setWeaponPopup] = useState<{ index: number; item: Any } | null>(null)
+-  const [armorPopup, setArmorPopup] = useState<{ index: number; item: Any } | null>(null)
+-  const [shieldPopup, setShieldPopup] = useState<{ index: number; item: Any } | null>(null)
+-  const [itemPopup, setItemPopup] = useState<{ index: number; item: Any } | null>(null)
+-  const [currencyPopup, setCurrencyPopup] = useState(false)
+-  const [weaponWorking, setWeaponWorking] = useState<Any>({})
+-  const [armorWorking, setArmorWorking] = useState<Any>({})
+-  const [shieldWorking, setShieldWorking] = useState<Any>({})
+-  const [itemWorking, setItemWorking] = useState<Any>({})
+-  const [weaponEquipped, setWeaponEquipped] = useState(false)
+-  const [armorEquipped, setArmorEquipped] = useState(false)
+-  const [shieldEquipped, setShieldEquipped] = useState(false)
+-  const [itemEquipped, setItemEquipped] = useState(false)
+-  const [currencyWorking, setCurrencyWorking] = useState({ pp: 0, gp: 0, sp: 0, cp: 0 })
+-
+-  const PT_TO_KEY: Record<string, string> = {}
+-  Object.entries(SKILL_KEY_TO_PT).forEach(([k, v]) => { PT_TO_KEY[v] = k })
+-
+   useEffect(() => {
+     const c = id ? CharactersStore.getById(id) : null
+     if (!c) { navigate("/characters"); return }
+     ensureDefaultUnarmed(c)
++    charRef.current = c
+     setChar(c)
+   }, [id, navigate])
+ 
+-  if (!char) return null
+-
+-  const update: Update = (patch) => {
+-    const next = { ...char, ...patch }
+-    CharactersStore.save(next)
++  useEffect(() => {
++    const handler = (e: Event) => setSaveError(String((e as CustomEvent).detail || "erro desconhecido"))
++    window.addEventListener(SAVE_ERROR_EVENT, handler)
++    return () => window.removeEventListener(SAVE_ERROR_EVENT, handler)
++  }, [])
++
++  /** Sempre parte da ficha MAIS RECENTE (ref), então popups e callbacks antigos nunca sobrescrevem dados novos. */
++  const update = useCallback((patch: Any) => {
++    const base = charRef.current
++    if (!base) return
++    setSaveError("")
++    const next = CharactersStore.save({ ...base, ...patch })
++    charRef.current = next
+     setChar(next)
+-  }
+-
+-  const level = char.level || 1
+-  const prof = calcProfBonus(level)
+-  const mod = (a: string) => Number(calcMod(totalScore(char, a)))
+-  const hpMax = hitPoints(char.className as keyof typeof CLASS_HIT_DICE, level, totalScore(char, "con"))
+-  const hp = Math.min(char.hp?.current ?? hpMax, hpMax)
+-  const saves: string[] = CLASS_SAVES[char.className as keyof typeof CLASS_SAVES] || []
+-  const manualEdits: Record<string, any> = char.manualEdits || {}
+-  const cls = classes.value?.find((c: Any) => c.name === char.className && (!char.classSource || c.source === char.classSource))
+-  const tabs = TABS.filter((t) => t !== "Magias" || isAnyCaster(char))
+-
+-  const profSkills: string[] = char.proficiencies || []
+-  const expertSkills: string[] = char.skillExpertise || []
+-  const isProf = (skill: string) => profSkills.some((p: string) => SKILL_KEY_TO_PT[p] === skill)
+-  const isExpert = (skill: string) => expertSkills.some((p: string) => SKILL_KEY_TO_PT[p] === skill)
+-  const skillTotal = (s: { name: string; abil: string }) => mod(s.abil) + ((isProf(s.name) ? prof : 0) + (isExpert(s.name) ? prof : 0))
+-  const skillKey = (s: { name: string }) => PT_TO_KEY[s.name] || s.name
+-
+-  const rollDice = (label: string, total: number) => {
+-    const roll = Math.floor(Math.random() * 20) + 1
+-    const result = roll + total
+-    const sign = total >= 0 ? "+" : ""
+-    setRollHistory((prev) => [`${label}: d20 ${roll} ${sign}${total} = ${result}`, ...prev].slice(0, 10))
+-  }
+-
+-  const openEdit = (field: string, label: string, value: any, kind: "value" | "skill" = "value") => {
+-    setEditWorking(String(value ?? ""))
+-    setEditProf(isProf(label))
+-    setEditExp(isExpert(label))
+-    setEditOpen({ field, label, kind })
+-  }
+-
+-  const saveEdit = () => {
+-    if (!editOpen) return
+-    const { field, kind, label } = editOpen
+-    let patch: Any = { manualEdits: { ...manualEdits, [field]: editWorking } }
+-    if (kind === "skill") {
+-      const engKey = skillKey({ name: label })
+-      const nextProf = editProf ? ([...new Set([...profSkills, engKey])] as string[]) : profSkills.filter((p) => p !== engKey)
+-      const nextExp = editExp ? ([...new Set([...expertSkills, engKey])] as string[]) : expertSkills.filter((p) => p !== engKey)
+-      patch = { ...patch, proficiencies: nextProf, skillExpertise: nextExp }
+-    }
+-    update(patch)
+-    setEditOpen(null)
+-    setEditWorking("")
+-  }
+-
+-  /* ---------- handlers de equipamento ---------- */
+-  const openArmorPopup = (index: number, item?: Any) => {
+-    setArmorWorking(item ?? { name: "", ac: 10, type: "", equipped: false })
+-    setArmorEquipped(!!item?.equipped)
+-    setArmorPopup({ index, item: item ?? { name: "", ac: 10, type: "", equipped: false } })
+-  }
+-  const saveArmor = (patch: Any) => {
+-    const next = [...armors]
+-    if (patch.index === -1) next.push(patch.item)
+-    else next[patch.index] = patch.item
+-    setArmors(next)
+-    update({ armors: next })
+-    setArmorPopup(null)
+-  }
+-  const deleteArmor = (index: number) => {
+-    const next = armors.filter((_: Any, i: number) => i !== index)
+-    setArmors(next)
+-    update({ armors: next })
+-    setArmorPopup(null)
+-  }
+-
+-  const openShieldPopup = (index: number, item?: Any) => {
+-    setShieldWorking(item ?? { name: "", ac: 2, equipped: false })
+-    setShieldEquipped(!!item?.equipped)
+-    setShieldPopup({ index, item: item ?? { name: "", ac: 2, equipped: false } })
+-  }
+-  const saveShield = (patch: Any) => {
+-    const next = [...shields]
+-    if (patch.index === -1) next.push(patch.item)
+-    else next[patch.index] = patch.item
+-    setShields(next)
+-    update({ shields: next })
+-    setShieldPopup(null)
+-  }
+-  const deleteShield = (index: number) => {
+-    const next = shields.filter((_: Any, i: number) => i !== index)
+-    setShields(next)
+-    update({ shields: next })
+-    setShieldPopup(null)
+-  }
+-
+-  const openWeaponPopup = (index: number, item?: Any) => {
+-    setWeaponWorking(item ?? { name: "", dmg1: "1d6", dmgType: "Contundente", modifier: "str", equipped: false })
+-    setWeaponEquipped(!!item?.equipped)
+-    setWeaponPopup({ index, item: item ?? { name: "", dmg1: "1d6", dmgType: "Contundente", modifier: "str", equipped: false } })
+-  }
+-  const saveWeapon = (patch: Any) => {
+-    const next = [...weapons]
+-    if (patch.index === -1) next.push(patch.item)
+-    else next[patch.index] = patch.item
+-    setWeapons(next)
+-    update({ weapons: next })
+-    setWeaponPopup(null)
+-  }
+-  const deleteWeapon = (index: number) => {
+-    const next = weapons.filter((_: Any, i: number) => i !== index)
+-    setWeapons(next)
+-    update({ weapons: next })
+-    setWeaponPopup(null)
+-  }
++  }, [])
+ 
+-  const openItemPopup = (index: number, item?: Any) => {
+-    setItemWorking(item ?? { name: "", quantity: 1, equipped: false })
+-    setItemEquipped(!!item?.equipped)
+-    setItemPopup({ index, item: item ?? { name: "", quantity: 1, equipped: false } })
+-  }
+-  const saveItem = (patch: Any) => {
+-    const next = [...(char.items || [])]
+-    if (patch.index === -1) next.push(patch.item)
+-    else next[patch.index] = patch.item
+-    update({ items: next })
+-    setItemPopup(null)
+-  }
+-  const deleteItem = (index: number) => {
+-    const next = (char.items || []).filter((_: Any, i: number) => i !== index)
+-    update({ items: next })
+-    setItemPopup(null)
+-  }
+-
+-  const openCurrencyPopup = () => {
+-    setCurrencyWorking({ ...(char.currency || { pp: 0, gp: 0, sp: 0, cp: 0 }) })
+-    setCurrencyPopup(true)
+-  }
+-  const saveCurrency = (currency: { pp: number; gp: number; sp: number; cp: number }) => {
+-    update({ currency })
+-    setCurrencyPopup(false)
+-  }
+-
+-  const openLevel = (from: number, to: number) => { setLevelPopup({ from, to }) }
+-  const chooseSubclass = (sub: Any) => {
+-    update({ subclass: sub.name, subclassSource: sub.source })
+-    setLevelPopup(null)
+-  }
+-
+-  const tabsEl = tabs.map((t) => (
+-    <button key={t} type="button" className={`px-3 py-2 rounded-lg text-sm font-medium transition-colors ${tab === t ? 'bg-accent text-white' : 'bg-white/5 text-fg hover:bg-white/10'}`} onClick={() => setTab(t)}>{t}</button>
+-  ))
++  const cls = useMemo(
++    () => (char ? (classes.value || []).find((c: Any) => c.name === char.className && (!char.classSource || c.source === char.classSource)) || null : null),
++    [char, classes.value],
++  )
++  const sheet = useMemo(
++    () => (char ? buildSheet(char, update, cls, setEdit, (to) => { if (to >= 1 && to <= 20 && to !== (char.level || 1)) setLevelTo(to) }) : null),
++    [char, cls, update],
++  )
+ 
+-  const disp = (field: string, computed: ReactNode) => ({
+-    value: manualEdits[field] !== undefined ? manualEdits[field] : computed,
+-    edited: manualEdits[field] !== undefined,
+-  })
++  if (!char || !sheet) return null
++  const tabs = TABS.filter((t) => t !== "Magias" || isAnyCaster(char))
++  const level = char.level || 1
++  const raceName = char.race?.name
+ 
+   return (
+-    <div className="p-4 max-w-5xl mx-auto space-y-4">
+-      <div className="flex items-center justify-between gap-2">
+-        <Button variant="outline" onClick={() => navigate("/characters")}>Voltar</Button>
+-        <h1 className="text-xl font-bold text-fg">{char.name}</h1>
+-      </div>
+-
+-      <div className="border border-white/10 rounded-lg p-3 bg-white/5">
+-        <div className="flex items-center justify-between mb-2">
+-          <span className="text-sm font-bold text-muted">Histórico de rolagens</span>
+-          <Button size="sm" variant="outline" onClick={() => setRollHistory([])}>Limpar</Button>
+-        </div>
+-        <div className="flex flex-wrap gap-1 text-xs">
+-          {rollHistory.map((r, i) => (
+-            <span key={i} className="px-2 py-1 rounded bg-white/10 border border-white/5">{r}</span>
+-          ))}
+-          {rollHistory.length === 0 && <span className="text-muted text-xs">Sem rolagens ainda</span>}
+-        </div>
+-      </div>
+-
+-      <div className="flex items-center gap-4 p-3 border border-white/10 rounded-lg bg-white/5">
+-        <span className="text-sm font-bold text-fg">Nível: {level}</span>
+-        <Button size="sm" variant="outline" disabled={level <= 1} onClick={() => openLevel(level, level - 1)}>-</Button>
+-        <Button size="sm" variant="primary" onClick={() => openLevel(level, level + 1)}>+</Button>
+-      </div>
+-
+-      <div className="flex gap-2">{tabsEl}</div>
+-
+-      {tab === "Combate" && (
+-        <div className="space-y-3">
+-          <div className="grid grid-cols-3 gap-2">
+-            <Stat label="CA" {...disp("ac", armorClass(char))} editable onLongPress={() => openEdit("ac", "CA", armorClass(char))} />
+-            <Stat label="Iniciativa" {...disp("init", signed(mod("dex")))} editable onLongPress={() => openEdit("init", "Iniciativa", signed(mod("dex")))} />
+-            <Stat label="PV" {...disp("hp", `${hp}/${hpMax}`)} editable onLongPress={() => openEdit("hp", "PV", `${hp}/${hpMax}`)} />
+-          </div>
+-          <div className="flex justify-center gap-2">
+-            {[-5, -1, 1, 5].map((d) => (
+-              <Button key={d} variant="outline" onClick={() => update({ hp: { ...char.hp, max: hpMax, current: Math.max(0, Math.min(hpMax, hp + d)) } })}>{signed(d)} PV</Button>
+-            ))}
+-          </div>
+-          <Button variant="outline" onClick={() => update({ hp: { max: hpMax, current: hpMax, temp: 0 }, spellSlotsUsed: {} })}>Descanso longo</Button>
+-
+-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-4">
+-            {ABILITY_ABVS.map((a) => (
+-              <Stat key={a} label={`Salv. ${ABILITY_SHORT[a as keyof typeof ABILITY_SHORT]}${saves.includes(a) ? " ★" : ""}`}
+-                {...disp(`save_${a}`, signed(mod(a) + (saves.includes(a) ? prof : 0)))}
+-                editable onLongPress={() => openEdit(`save_${a}`, `Salv. ${ABILITY_SHORT[a as keyof typeof ABILITY_SHORT]}`, signed(mod(a) + (saves.includes(a) ? prof : 0)))} />
+-            ))}
++    <RollProvider>
++      <SheetContext.Provider value={sheet}>
++        <div className="sheet-root mx-auto w-full min-w-0 max-w-5xl space-y-3 overflow-x-hidden px-3 py-3" data-testid="sheet-root">
++          <div className="flex min-w-0 items-center justify-between gap-2">
++            <Button variant="outline" onClick={() => navigate("/characters")}>Voltar</Button>
++            <div className="min-w-0 text-right">
++              <h1 className="break-words text-xl font-bold text-fg">{char.name}</h1>
++              <p className="break-words text-xs text-muted">{[raceName, char.className, char.subclass].filter(Boolean).join(" · ")}</p>
++            </div>
+           </div>
+ 
+-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-4">
+-            {ABILITY_ABVS.map((a) => (
+-              <Stat key={a} label={ABILITY_SHORT[a as keyof typeof ABILITY_SHORT]}
+-                {...disp(`attr_${a}`, totalScore(char, a))}
+-                editable onLongPress={() => openEdit(`attr_${a}`, ABILITY_SHORT[a as keyof typeof ABILITY_SHORT], totalScore(char, a))} />
+-            ))}
+-          </div>
+-        </div>
+-      )}
++          {saveError && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-950/20 p-3 text-sm text-red-300">Não foi possível salvar a ficha neste aparelho: {saveError}. Faça um backup (Exportar na lista de fichas) e libere espaço.</p>}
+ 
+-      {tab === "Resumo" && (
+-        <div className="space-y-3">
+-          <div className="grid grid-cols-3 md:grid-cols-6 gap-2">
+-            <Stat label="Antecedente" value={char.background || "Nenhum"} />
+-            <Stat label="Alinhamento" value={char.alignment || "Neutro"} />
+-            <Stat label="Jogador" value={char.playerName || "Não informado"} />
+-            <Stat label="Idiomas" value={(char.languages || []).join(", ") || "Nenhum"} />
+-            <Stat label="Dado de vida" value={`${level}d${CLASS_HIT_DICE[char.className as keyof typeof CLASS_HIT_DICE] || 8}`} />
+-            <Stat label="Percepção passiva" value={10 + skillTotal({ name: "Percepção", abil: "wis" })} />
++          <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/5 p-3">
++            <span className="text-sm font-bold text-fg">Nível: <span data-testid="level">{level}</span></span>
++            <div className="flex gap-2">
++              <Button size="sm" variant="outline" disabled={level <= 1} aria-label="Diminuir nível" onClick={() => sheet.openLevel(level - 1)}>−</Button>
++              <Button size="sm" aria-label="Aumentar nível" disabled={level >= 20} onClick={() => sheet.openLevel(level + 1)}>+</Button>
++            </div>
+           </div>
+-        </div>
+-      )}
+ 
+-      {tab === "Perícias" && (
+-        <div className="space-y-3">
+-          <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+-            {SKILLS.map((s) => {
+-              const total = skillTotal(s)
+-              const field = `skill_${skillKey(s)}`
+-              const d = disp(field, total)
+-              return (
+-                <Stat key={s.name} label={`${(isProf(s.name) ? "★ " : "")}${isExpert(s.name) ? "(exp) " : ""}${s.name}`}
+-                  {...d} editable
+-                  onTap={() => rollDice(s.name, Number(d.value))}
+-                  onLongPress={() => openEdit(field, s.name, total, "skill")} />
+-              )
+-            })}
+-          </div>
+-        </div>
+-      )}
++          <RollHistory />
+ 
+-      {tab === "Magias" && isAnyCaster(char) && (
+-        <div className="space-y-3">
+-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+-            {(spellSlots(char.className, level) || []).map((total: number, i: number) => (
+-              <Stat key={i} label={`Círculo ${i + 1}`} value={`${Number(char.spellSlotsUsed?.[i + 1]) || 0}/${Number(total) || 0}`} />
++          <div role="tablist" className="grid grid-cols-4 gap-1">
++            {tabs.map((t) => (
++              <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
++                className={`min-w-0 break-words rounded-lg px-1 py-2 text-xs font-medium transition-colors sm:text-sm ${tab === t ? "bg-accent text-white" : "bg-white/5 text-fg hover:bg-white/10"}`}>{t}</button>
+             ))}
+           </div>
+-        </div>
+-      )}
+-      {tab === "Características" && (
+-        <div className="space-y-3">
+-          {[
+-            { label: "Classe", entries: cls?.features },
+-            { label: "Subclasse", entries: char.subclass ? (cls?.subclassFeatures || []).filter((f: Any) => f.subclass === char.subclass) : [] },
+-          ].filter(({ entries }) => entries?.length).map(({ label, entries }, i) => (
+-            <details key={i} className="border border-white/10 rounded bg-white/5">
+-              <summary className="cursor-pointer py-1 px-2 text-fg font-medium">{label}</summary>
+-              <div className="mt-1 text-xs text-muted whitespace-pre-wrap p-3">{entryText(entries) || ""}</div>
+-            </details>
+-          ))}
+-          {char.race && (
+-            <details className="border border-white/10 rounded bg-white/5">
+-              <summary className="cursor-pointer py-1 px-2 text-fg font-medium">Raça</summary>
+-              <div className="mt-1 text-xs text-muted whitespace-pre-wrap p-3">{entryText(char.race.entries) || "Sem características raciais."}</div>
+-            </details>
+-          )}
+-          {char.background && (
+-            <details className="border border-white/10 rounded bg-white/5">
+-              <summary className="cursor-pointer py-1 px-2 text-fg font-medium">Antecedente</summary>
+-              <div className="mt-1 text-xs text-muted whitespace-pre-wrap p-3">{entryText(char.background.entries) || "Sem características de antecedente."}</div>
+-            </details>
+-          )}
+-        </div>
+-      )}
+-      {tab === "Equipamento" && (
+-        <div className="space-y-4">
+-          {/* Armaduras */}
+-          <section>
+-            <div className="flex items-center justify-between mb-2">
+-              <h2 className="text-sm font-semibold text-fg flex items-center gap-2">
+-                <span className="w-5 h-5 bg-yellow-500/20 rounded flex items-center justify-center">
+-                  <svg className="w-4 h-4 text-yellow-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>
+-                </span>
+-                Armaduras
+-              </h2>
+-              <Button size="sm" onClick={() => openArmorPopup(-1)}>
+-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
+-              </Button>
+-            </div>
+-            {armors.length > 0 ? (
+-              <div className="space-y-2">
+-                {armors.map((armor, i) => (
+-                  <Pressable key={i} onLongPress={() => openArmorPopup(i, armor)} className="border border-white/10 rounded-lg p-3 bg-white/5">
+-                    <div className="flex items-start justify-between gap-2">
+-                      <div>
+-                        <p className="font-medium text-fg">{armor.name}</p>
+-                        <div className="flex flex-wrap gap-2 mt-1 text-xs text-muted">
+-                          <span>CA: <span className="font-mono text-fg">{armor.ac}</span></span>
+-                          <span>Tipo: {armor.type}</span>
+-                          {armor.source && <span>Fonte: {armor.source}</span>}
+-                          {armor.page && <span>p. {armor.page}</span>}
+-                          {armor.weight && <span>{armor.weight} lb</span>}
+-                          {armor.cost && <span>{armor.cost}</span>}
+-                        </div>
+-                      </div>
+-                      {armor.equipped && (
+-                        <span className="px-2 py-0.5 rounded text-xs bg-green-500/20 text-green-400 border border-green-500/30">Equipado</span>
+-                      )}
+-                    </div>
+-                  </Pressable>
+-                ))}
+-              </div>
+-            ) : (
+-              <div className="p-3 border border-white/10 rounded-lg bg-white/5 text-xs text-muted text-center">Nenhuma armadura equipada.</div>
+-            )}
+-          </section>
+-
+-          {/* Escudos */}
+-          <section>
+-            <div className="flex items-center justify-between mb-2">
+-              <h2 className="text-sm font-semibold text-fg flex items-center gap-2">
+-                <span className="w-5 h-5 bg-blue-500/20 rounded flex items-center justify-center">
+-                  <svg className="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+-                </span>
+-                Escudos
+-              </h2>
+-              <Button size="sm" onClick={() => openShieldPopup(-1)}>
+-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
+-              </Button>
+-            </div>
+-            {shields.length > 0 ? (
+-              <div className="space-y-2">
+-                {shields.map((shield, i) => (
+-                  <Pressable key={i} onLongPress={() => openShieldPopup(i, shield)} className="border border-white/10 rounded-lg p-3 bg-white/5">
+-                    <div className="flex items-start justify-between gap-2">
+-                      <div>
+-                        <p className="font-medium text-fg">{shield.name}</p>
+-                        <div className="flex flex-wrap gap-2 mt-1 text-xs text-muted">
+-                          <span>CA: <span className="font-mono text-fg">+{shield.ac}</span></span>
+-                          {shield.source && <span>Fonte: {shield.source}</span>}
+-                          {shield.page && <span>p. {shield.page}</span>}
+-                          {shield.weight && <span>{shield.weight} lb</span>}
+-                          {shield.cost && <span>{shield.cost}</span>}
+-                        </div>
+-                      </div>
+-                      {shield.equipped && (
+-                        <span className="px-2 py-0.5 rounded text-xs bg-green-500/20 text-green-400 border border-green-500/30">Equipado</span>
+-                      )}
+-                    </div>
+-                  </Pressable>
+-                ))}
+-              </div>
+-            ) : (
+-              <div className="p-3 border border-white/10 rounded-lg bg-white/5 text-xs text-muted text-center">Nenhum escudo equipado.</div>
+-            )}
+-          </section>
+-
+-          {/* Armas */}
+-          <section>
+-            <div className="flex items-center justify-between mb-2">
+-              <h2 className="text-sm font-semibold text-fg flex items-center gap-2">
+-                <span className="w-5 h-5 bg-red-500/20 rounded flex items-center justify-center">
+-                  <svg className="w-4 h-4 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
+-                </span>
+-                Armas
+-              </h2>
+-              <Button size="sm" onClick={() => openWeaponPopup(-1)}>
+-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
+-              </Button>
+-            </div>
+-            {weapons.length > 0 ? (
+-              <div className="space-y-2">
+-                {weapons.map((weapon, i) => (
+-                  <Pressable key={i} onLongPress={() => openWeaponPopup(i, weapon)} className="border border-white/10 rounded-lg p-3 bg-white/5">
+-                    <div className="flex items-start justify-between gap-2">
+-                      <div>
+-                        <div className="flex items-center gap-2">
+-                          <p className="font-medium text-fg">{weapon.name}</p>
+-                          <span className="text-xs text-muted">{weapon.dmg1}</span>
+-                          <span className="text-xs text-muted">{weapon.dmgType}</span>
+-                          <span className="text-xs text-muted">{weapon.modifier || "str"}</span>
+-                        </div>
+-                        <div className="flex flex-wrap gap-2 mt-1 text-xs text-muted">
+-                          {weapon.source && <span>Fonte: {weapon.source}</span>}
+-                          {weapon.page && <span>p. {weapon.page}</span>}
+-                          {weapon.weight && <span>{weapon.weight} lb</span>}
+-                          {weapon.cost && <span>{weapon.cost}</span>}
+-                        </div>
+-                      </div>
+-                      {weapon.equipped && (
+-                        <span className="px-2 py-0.5 rounded text-xs bg-green-500/20 text-green-400 border border-green-500/30">Equipado</span>
+-                      )}
+-                    </div>
+-                  </Pressable>
+-                ))}
+-              </div>
+-            ) : (
+-              <div className="p-3 border border-white/10 rounded-lg bg-white/5 text-xs text-muted text-center">Nenhuma arma equipada.</div>
+-            )}
+-          </section>
+ 
+-          {/* Inventário geral (itens diversos) */}
+-          <section>
+-            <div className="flex items-center justify-between mb-2">
+-              <h2 className="text-sm font-semibold text-fg flex items-center gap-2">
+-                <span className="w-5 h-5 bg-purple-500/20 rounded flex items-center justify-center">
+-                  <svg className="w-4 h-4 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg>
+-                </span>
+-                Itens
+-              </h2>
+-              <Button size="sm" onClick={() => openItemPopup(-1)}>
+-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
+-              </Button>
+-            </div>
+-            {(char.items && char.items.length > 0) ? (
+-              <div className="space-y-2">
+-                {char.items.map((item: Any, i: number) => (
+-                  <Pressable key={i} onLongPress={() => openItemPopup(i, item)} className="border border-white/10 rounded-lg p-3 bg-white/5">
+-                    <div className="flex items-start justify-between gap-2">
+-                      <div>
+-                        <p className="font-medium text-fg">{item.name}</p>
+-                        <div className="flex flex-wrap gap-2 mt-1 text-xs text-muted">
+-                          {item.quantity && <span>Qtd: {item.quantity}</span>}
+-                          {item.weight && <span>{item.weight} lb</span>}
+-                          {item.cost && <span>{item.cost}</span>}
+-                          {item.source && <span>Fonte: {item.source}</span>}
+-                        </div>
+-                      </div>
+-                      {item.equipped && (
+-                        <span className="px-2 py-0.5 rounded text-xs bg-green-500/20 text-green-400 border border-green-500/30">Equipado</span>
+-                      )}
+-                    </div>
+-                  </Pressable>
+-                ))}
+-              </div>
+-            ) : (
+-              <div className="p-3 border border-white/10 rounded-lg bg-white/5 text-xs text-muted text-center">Nenhum item.</div>
+-            )}
+-          </section>
+-
+-          {/* Moedas */}
+-          <section>
+-            <div className="flex items-center justify-between mb-2">
+-              <h2 className="text-sm font-semibold text-fg flex items-center gap-2">
+-                <span className="w-5 h-5 bg-yellow-500/20 rounded flex items-center justify-center">
+-                  <svg className="w-4 h-4 text-yellow-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6l4 2" /></svg>
+-                </span>
+-                Moedas
+-              </h2>
+-              <Button size="sm" onClick={openCurrencyPopup}>
+-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
+-              </Button>
+-            </div>
+-            <div className="flex flex-wrap gap-4">
+-              {[
+-                { key: "pp", label: "PP", icon: "🥇" },
+-                { key: "gp", label: "PO", icon: "🟡" },
+-                { key: "sp", label: "PS", icon: "⚪" },
+-                { key: "cp", label: "PC", icon: "🟤" },
+-              ].map((c) => (
+-                <Pressable key={c.key} onLongPress={openCurrencyPopup} className="flex items-center gap-2 px-3 py-2 border border-white/10 rounded-lg bg-white/5">
+-                  <span className="text-lg">{c.icon}</span>
+-                  <div>
+-                    <p className="text-xs text-muted">{c.label}</p>
+-                    <p className="font-mono font-bold text-fg">{char.currency?.[c.key] || 0}</p>
+-                  </div>
+-                </Pressable>
+-              ))}
+-            </div>
+-          </section>
+-        </div>
+-      )}
+-      {tab === "Notas" && (
+-        <div className="space-y-3">
+-          {[[ "personality", "Personalidade" ], [ "ideals", "Ideais" ], [ "bonds", "Vínculos" ], [ "flaws", "Defeitos" ], [ "notes", "Notas" ]].map(([key, label]) => (
+-            <label key={key} className="block text-sm text-fg">{label}
+-              <textarea className={FIELD} rows={3} value={char[key] || ""} onChange={(e) => update({ [key]: e.target.value })} />
+-            </label>
+-          ))}
++          <div className="min-w-0">
++            {tab === "Combate" && <CombatTab />}
++            {tab === "Resumo" && <SummaryTab />}
++            {tab === "Perícias" && <SkillsTab />}
++            {tab === "Magias" && isAnyCaster(char) && <SpellsTab />}
++            {tab === "Características" && <FeaturesTab />}
++            {tab === "Equipamento" && <EquipmentTab />}
++            {tab === "Notas" && <NotesTab />}
++          </div>
+         </div>
+-      )}
+-
+-      {levelPopup && (
+-        <LevelPopup open={levelPopup} onClose={() => setLevelPopup(null)} char={char} cls={cls} onChooseSubclass={chooseSubclass} />
+-      )}
+-
+-      {editOpen && (
+-        <EditPopup open={editOpen} onClose={() => setEditOpen(null)} onSave={saveEdit}
+-          working={editWorking} prof={editProf} exp={editExp}
+-          setWorking={setEditWorking} setProf={setEditProf} setExp={setEditExp} />
+-      )}
+-
+-      {/* Equipment Popups */}
+-      {weaponPopup && (
+-        <EquipmentPopup
+-          open={weaponPopup}
+-          onClose={() => setWeaponPopup(null)}
+-          onSave={saveWeapon}
+-          onDelete={() => deleteWeapon(weaponPopup.index)}
+-          itemType="weapon"
+-          itemsData={weapons}
+-          working={weaponWorking}
+-          setWorking={setWeaponWorking}
+-          equipped={weaponEquipped}
+-          setEquipped={setWeaponEquipped}
+-        />
+-      )}
+-
+-      {armorPopup && (
+-        <EquipmentPopup
+-          open={armorPopup}
+-          onClose={() => setArmorPopup(null)}
+-          onSave={saveArmor}
+-          onDelete={() => deleteArmor(armorPopup.index)}
+-          itemType="armor"
+-          itemsData={armors}
+-          working={armorWorking}
+-          setWorking={setArmorWorking}
+-          equipped={armorEquipped}
+-          setEquipped={setArmorEquipped}
+-        />
+-      )}
+-
+-      {shieldPopup && (
+-        <EquipmentPopup
+-          open={shieldPopup}
+-          onClose={() => setShieldPopup(null)}
+-          onSave={saveShield}
+-          onDelete={() => deleteShield(shieldPopup.index)}
+-          itemType="shield"
+-          itemsData={shields}
+-          working={shieldWorking}
+-          setWorking={setShieldWorking}
+-          equipped={shieldEquipped}
+-          setEquipped={setShieldEquipped}
+-        />
+-      )}
+-
+-      {itemPopup && (
+-        <EquipmentPopup
+-          open={itemPopup}
+-          onClose={() => setItemPopup(null)}
+-          onSave={saveItem}
+-          onDelete={() => deleteItem(itemPopup.index)}
+-          itemType="item"
+-          itemsData={char.items || []}
+-          working={itemWorking}
+-          setWorking={setItemWorking}
+-          equipped={itemEquipped}
+-          setEquipped={setItemEquipped}
+-        />
+-      )}
+ 
+-      {currencyPopup && (
+-        <CurrencyPopup
+-          open={currencyPopup}
+-          onClose={() => setCurrencyPopup(false)}
+-          onSave={saveCurrency}
+-          working={currencyWorking}
+-          setWorking={setCurrencyWorking}
+-        />
+-      )}
+-    </div>
++        {edit && <EditPopup key={edit.field} spec={edit} sheet={sheet} onClose={() => setEdit(null)} />}
++        {levelTo !== null && <LevelPopup to={levelTo} sheet={sheet} onClose={() => setLevelTo(null)} />}
++      </SheetContext.Provider>
++    </RollProvider>
+   )
+ }
+diff --git a/app/src/components/characters/CharactersListPage.tsx b/app/src/components/characters/CharactersListPage.tsx
+index e695c0e..f89ac0c 100755
+--- a/app/src/components/characters/CharactersListPage.tsx
++++ b/app/src/components/characters/CharactersListPage.tsx
+@@ -1,6 +1,6 @@
+ import { useCallback, useState } from "react"
+ import { Plus, Trash2 } from "lucide-react"
+-import { CharactersStore } from "@/data/characters/characters-store"
++import { CharactersStore } from "@/data/characters/store"
+ import { ABILITY_ABVS, ABILITY_SHORT, calcMod, calcProfBonus } from "@/data/characters/constants"
+ import { armorClass, hitPoints, totalScore } from "@/data/characters/compendium"
+ import { useNavigate } from "react-router-dom"
+diff --git a/app/src/components/characters/sheet/AbilityGrid.tsx b/app/src/components/characters/sheet/AbilityGrid.tsx
+new file mode 100644
+index 0000000..0d1d0dc
+--- /dev/null
++++ b/app/src/components/characters/sheet/AbilityGrid.tsx
+@@ -0,0 +1,44 @@
++import { ABILITY_ABVS, ABILITY_SHORT } from "@/data/characters/constants"
++import { computedScore } from "@/data/characters/compendium"
++import { signed } from "./calc"
++import { useRoll } from "./roller"
++import { useSheet } from "./context"
++import { Stat } from "./ui"
++
++type A = keyof typeof ABILITY_SHORT
++
++/** Salvaguardas e testes de atributo: toque rola, segurar edita. Usado em Combate e Resumo. */
++export function AbilityGrid() {
++  const s = useSheet()
++  const roll = useRoll()
++  return (
++    <div className="space-y-4">
++      <div>
++        <h3 className="mb-2 text-sm font-semibold text-fg">Salvaguardas</h3>
++        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
++          {ABILITY_ABVS.map((a) => {
++            const label = `Salv. ${ABILITY_SHORT[a as A]}${s.saves.includes(a) ? " ★" : ""}`
++            const computed = s.saveBonus(a)
++            const f = s.field(`save_${a}`, computed)
++            return <Stat key={a} label={label} testId={`save-${a}`} value={typeof f.value === "number" ? signed(f.value) : f.value} edited={f.edited}
++              onTap={() => roll.check(label.replace(" ★", ""), Number(f.value) || 0)}
++              onLongPress={() => s.openEdit({ field: `save_${a}`, label, kind: "number", computed })} />
++          })}
++        </div>
++      </div>
++      <div>
++        <h3 className="mb-2 text-sm font-semibold text-fg">Atributos (teste de atributo)</h3>
++        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
++          {ABILITY_ABVS.map((a) => {
++            const computed = computedScore(s.char, a)
++            const f = s.field(`attr_${a}`, computed)
++            const bonus = s.mod(a)
++            return <Stat key={a} label={ABILITY_SHORT[a as A]} testId={`attr-${a}`} value={f.value} edited={f.edited} hint={`mod ${signed(bonus)}`}
++              onTap={() => roll.check(`Teste de ${ABILITY_SHORT[a as A]}`, bonus)}
++              onLongPress={() => s.openEdit({ field: `attr_${a}`, label: ABILITY_SHORT[a as A], kind: "number", computed })} />
++          })}
++        </div>
++      </div>
++    </div>
++  )
++}
+diff --git a/app/src/components/characters/sheet/EditPopup.tsx b/app/src/components/characters/sheet/EditPopup.tsx
+new file mode 100644
+index 0000000..3b545fd
+--- /dev/null
++++ b/app/src/components/characters/sheet/EditPopup.tsx
+@@ -0,0 +1,88 @@
++import { useState } from "react"
++import { Button } from "@/components/ui/button"
++import { Modal, FIELD } from "./ui"
++import { num, resolveField, sameValue, signed, type Any } from "./calc"
++import type { EditSpec, Sheet } from "./context"
++
++/** Popup de edição manual. Sempre abre com o valor EFETIVO atual (o editado, se houver) e só guarda uma edição se ela diferir do valor calculado. */
++export function EditPopup({ spec, sheet, onClose }: { spec: EditSpec; sheet: Sheet; onClose: () => void }) {
++  const { char, update } = sheet
++  const manualEdits: Any = char.manualEdits || {}
++  const isHp = spec.kind === "hp"
++  const isSkill = spec.kind === "skill"
++
++  const effective = isHp ? `${sheet.hp}/${sheet.hpMax}` : String(resolveField(manualEdits, spec.field, spec.computed).value)
++  const [text, setText] = useState(effective)
++  const [touched, setTouched] = useState(false)
++  const [prof, setProf] = useState(isSkill ? sheet.isProf(spec.skill!.name) : false)
++  const [expert, setExpert] = useState(isSkill ? sheet.isExpert(spec.skill!.name) : false)
++  const [error, setError] = useState("")
++
++  const step = (d: number) => { const n = num(text) ?? 0; setText(String(n + d)); setTouched(true) }
++  const computedNow = isSkill ? sheet.skillBonusWith(spec.skill!.abil, prof, expert) : spec.computed
++
++  const skillPatch = () => {
++    const key = sheet.skillKey(spec.skill!.name)
++    const pl: string[] = char.proficiencies || []
++    const el: string[] = char.skillExpertise || []
++    const rm = (l: string[]) => l.filter((p) => p !== key)
++    return { proficiencies: prof ? [...new Set([...rm(pl), key])] : rm(pl), skillExpertise: expert ? [...new Set([...rm(el), key])] : rm(el) }
++  }
++
++  const save = () => {
++    const edits = { ...manualEdits }
++    if (isHp) {
++      const m = /^\s*(\d+)\s*(?:\/\s*(\d+))?\s*$/.exec(text)
++      if (!m) { setError("Use o formato 12/20 (atual/máximo) ou só o valor atual."); return }
++      const max = m[2] !== undefined ? Number(m[2]) : sheet.hpMax
++      const { maxOverride: _drop, ...hpRest } = char.hp || {}
++      void _drop
++      delete edits.hp
++      update({ manualEdits: edits, hp: { ...hpRest, max, current: Math.min(Number(m[1]), max), ...(max !== sheet.hpMaxComputed ? { maxOverride: max } : {}) } })
++      return onClose()
++    }
++    const n = num(text)
++    if (touched && n === null) { setError("Digite um número (ex.: 3, +2 ou -1)."); return }
++    if (!touched || sameValue(n, computedNow)) delete edits[spec.field]
++    else edits[spec.field] = n
++    update({ manualEdits: edits, ...(isSkill ? skillPatch() : {}) })
++    onClose()
++  }
++
++  const restore = () => {
++    const edits = { ...manualEdits }
++    delete edits[spec.field]
++    delete edits.hp
++    if (isHp) { const { maxOverride: _drop, ...hpRest } = char.hp || {}; void _drop; update({ manualEdits: edits, hp: { ...hpRest, max: sheet.hpMaxComputed } }) }
++    else update({ manualEdits: edits })
++    onClose()
++  }
++
++  const hasOverride = isHp ? char.hp?.maxOverride !== undefined : manualEdits[spec.field] !== undefined
++
++  return (
++    <Modal title={`Editar ${spec.label}`} onClose={onClose} footer={<>
++      {hasOverride && <Button variant="outline" onClick={restore}>Restaurar automático</Button>}
++      <Button variant="outline" onClick={onClose}>Cancelar</Button>
++      <Button onClick={save}>Salvar</Button>
++    </>}>
++      <div className="space-y-3">
++        <p className="text-xs text-muted">
++          Valor automático: {isHp ? `${sheet.hpMaxComputed} (máx.)` : spec.kind === "skill" || spec.field.startsWith("save_") || spec.field === "init" ? signed(computedNow) : computedNow}
++        </p>
++        <div className="flex items-center gap-2">
++          {!isHp && <Button variant="outline" onClick={() => step(-1)} aria-label="Diminuir">−</Button>}
++          <input aria-label="Valor" className={FIELD} value={text} inputMode={isHp ? "text" : "decimal"} onChange={(e) => { setText(e.target.value); setTouched(true); setError("") }} />
++          {!isHp && <Button variant="outline" onClick={() => step(1)} aria-label="Aumentar">+</Button>}
++        </div>
++        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
++        {isSkill && (
++          <div className="flex gap-4 text-sm text-fg">
++            <label className="flex items-center gap-2"><input type="checkbox" checked={prof} onChange={(e) => setProf(e.target.checked)} />Proficiente</label>
++            <label className="flex items-center gap-2"><input type="checkbox" checked={expert} onChange={(e) => setExpert(e.target.checked)} />Especialista</label>
++          </div>
++        )}
++      </div>
++    </Modal>
++  )
++}
+diff --git a/app/src/components/characters/sheet/LevelPopup.tsx b/app/src/components/characters/sheet/LevelPopup.tsx
+new file mode 100644
+index 0000000..2f9e029
+--- /dev/null
++++ b/app/src/components/characters/sheet/LevelPopup.tsx
+@@ -0,0 +1,70 @@
++import { useState } from "react"
++import { Button } from "@/components/ui/button"
++import { EntryRenderer } from "@/components/data/EntryRenderer"
++import { CLASS_HIT_DICE, calcMod, calcProfBonus } from "@/data/characters/constants"
++import { hitPoints, keyOf } from "@/data/characters/compendium"
++import { Modal } from "./ui"
++import { signed, type Any } from "./calc"
++import type { Sheet } from "./context"
++
++/** Confirma a mudança de nível (antes o popup só tinha "Fechar" e o nível nunca mudava). */
++export function LevelPopup({ to, sheet, onClose }: { to: number; sheet: Sheet; onClose: () => void }) {
++  const { char, cls, level: from, update } = sheet
++  const [sub, setSub] = useState<Any | null>(null)
++  const up = to > from
++  const hd = (CLASS_HIT_DICE as Record<string, number>)[char.className] || 8
++  const classSource = char.classSource || cls?.source || ""
++  const subs: Any[] = (cls?.subclasses || []).filter((s: Any) => !classSource || s.classSource === classSource || s.source === classSource)
++  const subLevels: number[] = (cls?.subclassFeatures || []).map((f: Any) => Number(f.level)).filter(Boolean)
++  const firstSubLevel = subLevels.length ? Math.min(...subLevels) : 3
++  const needsSub = up && !char.subclass && subs.length > 0 && to >= firstSubLevel
++  const levelFeatures: Any[] = (cls?.features || []).filter((f: Any) => f.level === to)
++  const conMod = Number(calcMod(sheet.score("con")))
++  const avgGain = Math.floor(hd / 2) + 1 + conMod
++
++  const confirm = () => {
++    const nextMax = hitPoints(char.className, to, sheet.score("con"))
++    const hasOverride = char.hp?.maxOverride !== undefined
++    const delta = hasOverride ? 0 : nextMax - sheet.hpMaxComputed
++    const cap = hasOverride ? Number(char.hp.maxOverride) : nextMax
++    const current = Math.max(0, Math.min(cap, sheet.hp + delta))
++    update({ level: to, hp: { ...(char.hp || {}), max: cap, current }, ...(sub ? { subclass: sub.name, subclassSource: sub.source } : {}) })
++    onClose()
++  }
++
++  return (
++    <Modal title={`Nível ${from} → ${to}`} onClose={onClose} footer={<>
++      <Button variant="outline" onClick={onClose}>Cancelar</Button>
++      <Button onClick={confirm} disabled={needsSub && !sub}>{up ? "Subir de nível" : "Descer de nível"}</Button>
++    </>}>
++      <div className="space-y-3 text-sm">
++        <div className="rounded border border-white/10 bg-white/5 p-3 text-fg">
++          <div className="flex justify-between"><span>Dado de vida</span><span>d{hd}</span></div>
++          {up && <div className="mt-1 flex justify-between"><span>PV ganhos (média)</span><span>{Math.max(1, avgGain)}</span></div>}
++          {calcProfBonus(to) !== calcProfBonus(from) && <div className="mt-1 flex justify-between"><span>Bônus de proficiência</span><span>{signed(calcProfBonus(to))}</span></div>}
++        </div>
++        {up && levelFeatures.length > 0 && (
++          <div className="space-y-2">
++            <p className="text-xs text-muted">Características da classe neste nível:</p>
++            {levelFeatures.map((f, i) => (
++              <details key={i} className="rounded border border-white/10 bg-white/5">
++                <summary className="cursor-pointer px-2 py-1 text-fg">{f.name}</summary>
++                <div className="space-y-2 p-3 text-muted"><EntryRenderer entries={f.entries} /></div>
++              </details>
++            ))}
++          </div>
++        )}
++        {needsSub && (
++          <div className="space-y-1">
++            <p className="text-xs text-muted">Escolha sua subclasse:</p>
++            {subs.map((s) => (
++              <button key={keyOf(s)} type="button" aria-pressed={sub ? keyOf(sub) === keyOf(s) : false}
++                className={`w-full rounded border px-3 py-2 text-left text-sm text-fg ${sub && keyOf(sub) === keyOf(s) ? "border-accent bg-accent/20" : "border-white/10 bg-card hover:bg-white/10"}`}
++                onClick={() => setSub(s)}>{s.name} <span className="text-xs text-muted">[{s.source}]</span></button>
++            ))}
++          </div>
++        )}
++      </div>
++    </Modal>
++  )
++}
+diff --git a/app/src/components/characters/sheet/SubTabs.tsx b/app/src/components/characters/sheet/SubTabs.tsx
+new file mode 100644
+index 0000000..a5b81f9
+--- /dev/null
++++ b/app/src/components/characters/sheet/SubTabs.tsx
+@@ -0,0 +1,23 @@
++import { useState, type ReactNode } from "react"
++
++export interface SubTabItem { id: string; label: string; content: ReactNode }
++
++/** Subabas que QUEBRAM LINHA (nunca estouram a largura da tela). Podem ser aninhadas. */
++export function SubTabs({ items, level = 0, testId }: { items: SubTabItem[]; level?: number; testId?: string }) {
++  const [active, setActive] = useState(items[0]?.id)
++  const current = items.find((i) => i.id === active) ?? items[0]
++  if (!current) return null
++  return (
++    <div className="min-w-0 space-y-2" data-testid={testId}>
++      <div role="tablist" className="flex flex-wrap gap-1">
++        {items.map((it) => (
++          <button key={it.id} type="button" role="tab" aria-selected={it.id === current.id} onClick={() => setActive(it.id)}
++            className={`max-w-full break-words rounded-lg px-3 py-1.5 text-left text-sm font-medium transition-colors ${it.id === current.id ? (level === 0 ? "bg-accent text-white" : "bg-accent/30 text-fg ring-1 ring-accent") : "bg-white/5 text-fg hover:bg-white/10"}`}>
++            {it.label}
++          </button>
++        ))}
++      </div>
++      <div role="tabpanel" className="min-w-0 break-words rounded-lg border border-white/10 bg-white/5 p-3 text-sm">{current.content}</div>
++    </div>
++  )
++}
+diff --git a/app/src/components/characters/sheet/calc.ts b/app/src/components/characters/sheet/calc.ts
+new file mode 100644
+index 0000000..e3c4f8e
+--- /dev/null
++++ b/app/src/components/characters/sheet/calc.ts
+@@ -0,0 +1,87 @@
++import { ABILITY_ABVS, calcMod, calcProfBonus } from "@/data/characters/constants"
++import { totalScore } from "@/data/characters/compendium"
++
++export type Any = Record<string, any>
++
++export const signed = (n: number) => (n >= 0 ? `+${n}` : String(n))
++
++/** "+3", " -1 ", "5", "2,5" → número; texto inválido → null. */
++export function num(v: unknown): number | null {
++  if (typeof v === "number") return Number.isFinite(v) ? v : null
++  if (typeof v !== "string") return null
++  const t = v.trim().replace(",", ".").replace(/^\+/, "")
++  return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : null
++}
++
++/** Compara valores ignorando formatação ("+3" == 3 == "3"). */
++export function sameValue(a: unknown, b: unknown): boolean {
++  const na = num(a)
++  const nb = num(b)
++  if (na !== null && nb !== null) return na === nb
++  return String(a ?? "").trim() === String(b ?? "").trim()
++}
++
++/**
++ * Valor exibido de um campo: o editado só vale (e só é destacado) se for DIFERENTE do calculado.
++ * Editar para o mesmo valor do calculado não conta como edição.
++ */
++export function resolveField(manualEdits: Any | undefined, field: string, computed: number | string): { value: number | string; edited: boolean } {
++  const manual = manualEdits?.[field]
++  if (manual === undefined || manual === null || manual === "" || sameValue(manual, computed)) return { value: computed, edited: false }
++  const n = num(manual)
++  return { value: n !== null ? n : String(manual), edited: true }
++}
++
++export const DMG_TYPE_PT: Record<string, string> = {
++  A: "Ácido", B: "Contundente", C: "Frio", F: "Ígneo", O: "Energia", L: "Elétrico", N: "Necrótico",
++  P: "Perfurante", I: "Venenoso", Y: "Psíquico", R: "Radiante", S: "Cortante", T: "Trovejante",
++}
++
++export const WEAPON_PROP_PT: Record<string, string> = {
++  A: "Munição", AF: "Automática", BF: "Rajada", F: "Acuidade", H: "Pesada", L: "Leve", LD: "Carregamento",
++  R: "Alcance", RLD: "Recarga", S: "Especial", T: "Arremesso", "2H": "Duas mãos", V: "Versátil", ER: "Alcance estendido",
++}
++
++export function weaponAbility(char: Any, w: Any): string {
++  if (typeof w.modifier === "string" && ABILITY_ABVS.includes(w.modifier)) return w.modifier
++  const codes: string[] = (w.propertyCodes || []).map((p: string) => String(p).split("|")[0])
++  if (codes.includes("F")) return calcMod(totalScore(char, "dex")) > calcMod(totalScore(char, "str")) ? "dex" : "str"
++  return w.type === "ranged" ? "dex" : "str"
++}
++
++export const bonusNumber = (v: unknown) => num(String(v ?? 0).replace(/^\+/, "")) ?? 0
++
++/** "1d8" + 3 → "1d8+3"; "1" + 3 → "4" (ataque desarmado). */
++export function damageLabel(dmg1: string, flat: number): string {
++  if (/^\d+$/.test(String(dmg1).trim())) return String(Math.max(0, Number(dmg1) + flat))
++  return `${dmg1}${flat > 0 ? `+${flat}` : flat < 0 ? String(flat) : ""}`
++}
++
++export function weaponStats(char: Any, w: Any) {
++  const level = char.level || 1
++  const ability = weaponAbility(char, w)
++  const mod = calcMod(totalScore(char, ability))
++  const magic = bonusNumber(w.bonusWeapon)
++  const attack = mod + (w.proficient === false ? 0 : calcProfBonus(level)) + magic + bonusNumber(w.attackExtra)
++  const flat = mod + magic + bonusNumber(w.damageExtra)
++  const dmg1 = String(w.dmg1 || "1")
++  return { ability, attack, flat, dmg1, dmgLabel: damageLabel(dmg1, flat), dmgType: String(w.dmgType || "") }
++}
++
++export const COIN_KEYS = ["pp", "gp", "ep", "sp", "cp"] as const
++export const COIN_LABELS: Record<string, string> = { pp: "Platina", gp: "Ouro", ep: "Electro", sp: "Prata", cp: "Cobre" }
++const COIN_IN_GP: Record<string, number> = { pp: 10, gp: 1, ep: 0.5, sp: 0.1, cp: 0.01 }
++
++export function coinsInGp(currency: Any | undefined): number {
++  return COIN_KEYS.reduce((sum, k) => sum + (Number(currency?.[k]) || 0) * COIN_IN_GP[k], 0)
++}
++
++/** Peso carregado (lb): itens, armas, armaduras e escudos que têm "weight". */
++export function carriedWeight(char: Any): number {
++  const sum = (list: Any[], qty = false) => (list || []).reduce((s, i) => s + (Number(i?.weight) || 0) * (qty ? Number(i?.quantity) || 1 : 1), 0)
++  return sum(char.weapons) + sum(char.armors) + sum(char.shields) + sum(char.items, true)
++}
++
++export const capacityLb = (char: Any) => totalScore(char, "str") * 15
++
++export const newId = () => `i_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
+diff --git a/app/src/components/characters/sheet/components/CurrencyPopup.tsx b/app/src/components/characters/sheet/components/CurrencyPopup.tsx
+deleted file mode 100644
+index b1fd42a..0000000
+--- a/app/src/components/characters/sheet/components/CurrencyPopup.tsx
++++ /dev/null
+@@ -1,51 +0,0 @@
+-import { Button } from "@/components/ui/button"
+-
+-const FIELD = "w-full border border-white/10 rounded px-2 py-2 bg-card text-fg"
+-
+-interface CurrencyPopupProps {
+-  open: boolean
+-  onClose: () => void
+-  onSave: (currency: { pp: number; gp: number; sp: number; cp: number }) => void
+-  working: { pp: number; gp: number; sp: number; cp: number }
+-  setWorking: (v: { pp: number; gp: number; sp: number; cp: number }) => void
+-}
+-
+-export function CurrencyPopup({ open, onClose, onSave, working, setWorking }: CurrencyPopupProps) {
+-  if (!open) return null
+-
+-  const coins = [
+-    { key: 'pp', label: 'PP (Platina)', icon: '🥇', color: 'text-yellow-300' },
+-    { key: 'gp', label: 'PO (Ouro)', icon: '🟡', color: 'text-yellow-400' },
+-    { key: 'sp', label: 'PP (Prata)', icon: '⚪', color: 'text-gray-400' },
+-    { key: 'cp', label: 'PC (Cobre)', icon: '🟤', color: 'text-amber-600' },
+-  ]
+-
+-  return (
+-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
+-      <div className="bg-card border border-white/10 rounded-xl p-6 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+-        <h2 className="text-lg font-bold text-fg mb-4 flex items-center gap-2">
+-          <svg className="w-5 h-5 text-yellow-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6l4 2" /></svg>
+-          Moedas
+-        </h2>
+-
+-        <div className="space-y-3">
+-          {coins.map((c) => (
+-            <div key={c.key} className="flex items-center gap-3 px-3 py-2 border border-white/10 rounded-lg bg-white/5">
+-              <span className="text-2xl">{c.icon}</span>
+-              <div className="flex-1">
+-                <p className="text-xs text-muted">{c.label}</p>
+-                <input type="number" className={FIELD} min={0} defaultValue={working[c.key as keyof typeof working] || 0}
+-                  onChange={(e) => setWorking({ ...working, [c.key]: Number(e.target.value) || 0 })} />
+-              </div>
+-            </div>
+-          ))}
+-        </div>
+-
+-        <div className="flex justify-end gap-2 mt-6">
+-          <Button variant="outline" onClick={onClose}>Cancelar</Button>
+-          <Button onClick={() => onSave(working)}>Salvar</Button>
+-        </div>
+-      </div>
+-    </div>
+-  )
+-}
+\ No newline at end of file
+diff --git a/app/src/components/characters/sheet/components/EditPopup.tsx b/app/src/components/characters/sheet/components/EditPopup.tsx
+deleted file mode 100644
+index b1f5d16..0000000
+--- a/app/src/components/characters/sheet/components/EditPopup.tsx
++++ /dev/null
+@@ -1,56 +0,0 @@
+-import { Button } from "@/components/ui/button"
+-
+-type Any = Record<string, any>
+-
+-interface EditPopupProps {
+-  open: { field: string; label: string; kind: string } | null
+-  onClose: () => void
+-  onSave: (patch: Any) => void
+-  working: string
+-  prof: boolean
+-  exp: boolean
+-  setWorking: (v: string) => void
+-  setProf: (v: boolean) => void
+-  setExp: (v: boolean) => void
+-}
+-
+-export function EditPopup({ open, onClose, onSave, working, prof, exp, setWorking, setProf, setExp }: EditPopupProps) {
+-  if (!open) return null
+-  const isSkill = open.kind === "skill"
+-
+-  return (
+-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
+-      <div className="bg-card border border-white/10 rounded-xl p-6 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+-        <h2 className="text-lg font-bold text-fg mb-4">Editar {open.label}</h2>
+-        <p className="text-xs text-muted mb-4">Valores editados manualmente ficam em destaque (azul).</p>
+-
+-        {isSkill && (
+-          <div className="space-y-4 mb-6">
+-            <label className="flex items-center gap-2 cursor-pointer select-none group">
+-              <input type="checkbox" className="rounded border-white/10 bg-card text-accent focus:ring-accent"
+-                defaultChecked={prof} onChange={(e) => setProf(e.target.checked)} />
+-              <span className="text-sm text-fg group-hover:text-accent transition-colors">Proficiente nesta perícia</span>
+-            </label>
+-            <label className="flex items-center gap-2 cursor-pointer select-none group">
+-              <input type="checkbox" className="rounded border-white/10 bg-card text-accent focus:ring-accent"
+-                defaultChecked={exp} onChange={(e) => setExp(e.target.checked)} />
+-              <span className="text-sm text-fg group-hover:text-accent transition-colors">Especialização (expertise)</span>
+-            </label>
+-          </div>
+-        )}
+-
+-        <div className="mb-6">
+-          <label className="block text-xs text-muted mb-1">Valor</label>
+-          <input className="w-full border border-white/10 rounded px-2 py-2 bg-card text-fg" defaultValue={working} autoFocus onChange={(e) => setWorking(e.target.value)} />
+-        </div>
+-
+-        <div className="flex justify-end gap-2 mt-6">
+-          <Button variant="outline" onClick={onClose}>Cancelar</Button>
+-          <Button onClick={() => onSave({ field: open.field, value: working, kind: open.kind, prof, exp })}>
+-            Salvar
+-          </Button>
+-        </div>
+-      </div>
+-    </div>
+-  )
+-}
+\ No newline at end of file
+diff --git a/app/src/components/characters/sheet/components/EquipmentPopup.tsx b/app/src/components/characters/sheet/components/EquipmentPopup.tsx
+deleted file mode 100644
+index c31a98c..0000000
+--- a/app/src/components/characters/sheet/components/EquipmentPopup.tsx
++++ /dev/null
+@@ -1,173 +0,0 @@
+-import type { ReactNode } from "react"
+-import { Button } from "@/components/ui/button"
+-
+-type Any = Record<string, any>
+-
+-export interface EquipmentItem {
+-  name: string
+-  [key: string]: any
+-}
+-
+-interface EquipmentPopupProps {
+-  open: { index: number; item: Any } | null
+-  onClose: () => void
+-  onSave: (patch: Any) => void
+-  onDelete: () => void
+-  itemType: 'weapon' | 'armor' | 'shield' | 'item'
+-  itemsData: Any[]
+-  working: Any
+-  equipped: boolean
+-  setWorking: (v: any) => void
+-  setEquipped: (v: boolean) => void
+-}
+-
+-const FIELD = "w-full border border-white/10 rounded px-2 py-2 bg-card text-fg"
+-
+-export function EquipmentPopup({
+-  open, onClose, onSave, onDelete, itemType, itemsData: _itemsData, working, equipped, setWorking, setEquipped
+-}: EquipmentPopupProps) {
+-  if (!open) return null
+-
+-  const typeLabels: Record<string, string> = { weapon: 'Arma', armor: 'Armadura', shield: 'Escudo', item: 'Item' }
+-  const typeIcon: Record<string, ReactNode> = {
+-    weapon: <svg className="w-4 h-4 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>,
+-    armor: <svg className="w-4 h-4 text-accent" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>,
+-    shield: <svg className="w-4 h-4 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>,
+-    item: <svg className="w-4 h-4 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg>,
+-  }
+-
+-  const isNew = open.index === -1
+-  const title = isNew ? `Adicionar ${typeLabels[itemType]}` : `Editar ${typeLabels[itemType]}`
+-
+-  return (
+-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
+-      <div className="bg-card border border-white/10 rounded-xl p-6 w-full max-w-md max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+-        <div className="flex items-center gap-2 mb-4">
+-          <span className="w-8 h-8 rounded bg-white/5 flex items-center justify-center">{typeIcon[itemType]}</span>
+-          <h2 className="text-lg font-bold text-fg">{title}</h2>
+-        </div>
+-
+-        <div className="space-y-4">
+-          <div>
+-            <label className="block text-xs text-muted mb-1">Nome</label>
+-            <input className={FIELD} defaultValue={working.name} autoFocus onChange={(e) => setWorking({ ...working, name: e.target.value })} />
+-          </div>
+-
+-          {itemType === 'weapon' && (
+-            <div className="grid grid-cols-2 gap-3">
+-              <div>
+-                <label className="block text-xs text-muted mb-1">Dano</label>
+-                <input className={FIELD} defaultValue={working.dmg1 || ''} placeholder="ex: 1d8" onChange={(e) => setWorking({ ...working, dmg1: e.target.value })} />
+-              </div>
+-              <div>
+-                <label className="block text-xs text-muted mb-1">Tipo de Dano</label>
+-                <input className={FIELD} defaultValue={working.dmgType || ''} placeholder="ex: Cortante" onChange={(e) => setWorking({ ...working, dmgType: e.target.value })} />
+-              </div>
+-              <div>
+-                <label className="block text-xs text-muted mb-1">Modificador</label>
+-                <select className={FIELD} defaultValue={working.modifier || 'str'} onChange={(e) => setWorking({ ...working, modifier: e.target.value })}>
+-                  <option value="str">Força</option>
+-                  <option value="dex">Destreza</option>
+-                  <option value="">Nenhum</option>
+-                </select>
+-              </div>
+-              <div>
+-                <label className="block text-xs text-muted mb-1">Propriedades</label>
+-                <input className={FIELD} defaultValue={working.properties || ''} placeholder="ex: Leve, Arremesso (20/60)" onChange={(e) => setWorking({ ...working, properties: e.target.value })} />
+-              </div>
+-            </div>
+-          )}
+-
+-          {itemType === 'armor' && (
+-            <div className="grid grid-cols-2 gap-3">
+-              <div>
+-                <label className="block text-xs text-muted mb-1">CA Base</label>
+-                <input type="number" className={FIELD} defaultValue={working.ac || 10} onChange={(e) => setWorking({ ...working, ac: Number(e.target.value) })} />
+-              </div>
+-              <div>
+-                <label className="block text-xs text-muted mb-1">Tipo</label>
+-                <input className={FIELD} defaultValue={working.type || ''} placeholder="ex: Leve, Média, Pesada" onChange={(e) => setWorking({ ...working, type: e.target.value })} />
+-              </div>
+-              <div>
+-                <label className="block text-xs text-muted mb-1">Furtividade</label>
+-                <select className={FIELD} defaultValue={working.stealth ? 'true' : 'false'} onChange={(e) => setWorking({ ...working, stealth: e.target.value === 'true' })}>
+-                  <option value="false">Não</option>
+-                  <option value="true">Sim (Desvantagem)</option>
+-                </select>
+-              </div>
+-              <div>
+-                <label className="block text-xs text-muted mb-1">Força Mínima</label>
+-                <input type="number" className={FIELD} defaultValue={working.str || 0} min={0} onChange={(e) => setWorking({ ...working, str: Number(e.target.value) })} />
+-              </div>
+-            </div>
+-          )}
+-
+-          {itemType === 'shield' && (
+-            <div className="grid grid-cols-2 gap-3">
+-              <div>
+-                <label className="block text-xs text-muted mb-1">Bônus CA</label>
+-                <input type="number" className={FIELD} defaultValue={working.ac || 2} onChange={(e) => setWorking({ ...working, ac: Number(e.target.value) })} />
+-              </div>
+-            </div>
+-          )}
+-
+-          {(itemType === 'weapon' || itemType === 'armor' || itemType === 'shield') && (
+-            <div className="grid grid-cols-2 gap-3 pt-2">
+-              <div>
+-                <label className="block text-xs text-muted mb-1">Peso (lb)</label>
+-                <input type="number" className={FIELD} defaultValue={working.weight || 0} step={0.1} min={0} onChange={(e) => setWorking({ ...working, weight: Number(e.target.value) })} />
+-              </div>
+-              <div>
+-                <label className="block text-xs text-muted mb-1">Custo</label>
+-                <input className={FIELD} defaultValue={working.cost || ''} placeholder="ex: 10 PO" onChange={(e) => setWorking({ ...working, cost: e.target.value })} />
+-              </div>
+-              <div>
+-                <label className="block text-xs text-muted mb-1">Fonte</label>
+-                <input className={FIELD} defaultValue={working.source || ''} placeholder="ex: PHB" onChange={(e) => setWorking({ ...working, source: e.target.value })} />
+-              </div>
+-              <div>
+-                <label className="block text-xs text-muted mb-1">Página</label>
+-                <input type="number" className={FIELD} defaultValue={working.page || 0} min={0} onChange={(e) => setWorking({ ...working, page: Number(e.target.value) })} />
+-              </div>
+-            </div>
+-          )}
+-
+-          {itemType === 'item' && (
+-            <div className="grid grid-cols-2 gap-3">
+-              <div>
+-                <label className="block text-xs text-muted mb-1">Quantidade</label>
+-                <input type="number" className={FIELD} defaultValue={working.quantity || 1} min={1} onChange={(e) => setWorking({ ...working, quantity: Number(e.target.value) })} />
+-              </div>
+-              <div>
+-                <label className="block text-xs text-muted mb-1">Peso (lb)</label>
+-                <input type="number" className={FIELD} defaultValue={working.weight || 0} step={0.1} min={0} onChange={(e) => setWorking({ ...working, weight: Number(e.target.value) })} />
+-              </div>
+-              <div>
+-                <label className="block text-xs text-muted mb-1">Custo</label>
+-                <input className={FIELD} defaultValue={working.cost || ''} placeholder="ex: 5 PO" onChange={(e) => setWorking({ ...working, cost: e.target.value })} />
+-              </div>
+-              <div>
+-                <label className="block text-xs text-muted mb-1">Fonte</label>
+-                <input className={FIELD} defaultValue={working.source || ''} placeholder="ex: PHB" onChange={(e) => setWorking({ ...working, source: e.target.value })} />
+-              </div>
+-            </div>
+-          )}
+-
+-          <div className="flex items-center gap-2 pt-2">
+-            <input type="checkbox" id="equip-check" className="rounded border-white/10 bg-card text-accent focus:ring-accent"
+-              defaultChecked={equipped} onChange={(e) => setEquipped(e.target.checked)} />
+-            <label htmlFor="equip-check" className="text-sm text-fg cursor-pointer">Equipado</label>
+-          </div>
+-        </div>
+-
+-        <div className="flex justify-end gap-2 mt-6">
+-          {!isNew && <Button variant="outline" onClick={onDelete} className="text-danger border-danger hover:bg-danger/10">Excluir</Button>}
+-          <Button variant="outline" onClick={onClose}>Cancelar</Button>
+-          <Button onClick={() => onSave({ index: open.index, item: { ...working, equipped }, itemType })}>
+-            {isNew ? 'Adicionar' : 'Salvar'}
+-          </Button>
+-        </div>
+-      </div>
+-    </div>
+-  )
+-}
+\ No newline at end of file
+diff --git a/app/src/components/characters/sheet/components/LevelPopup.tsx b/app/src/components/characters/sheet/components/LevelPopup.tsx
+deleted file mode 100644
+index 67cf8f3..0000000
+--- a/app/src/components/characters/sheet/components/LevelPopup.tsx
++++ /dev/null
+@@ -1,85 +0,0 @@
+-import { Button } from "@/components/ui/button"
+-
+-import { CLASS_HIT_DICE, SUBCLASS_LEVELS, calcMod, calcProfBonus } from "@/data/characters/constants"
+-import { entryText, keyOf, totalScore } from "@/data/characters/compendium"
+-
+-type Any = Record<string, any>
+-
+-const signed = (n: number) => (n >= 0 ? `+${n}` : String(n))
+-
+-interface LevelPopupProps {
+-  open: { from: number; to: number } | null
+-  onClose: () => void
+-  char: Any
+-  cls: Any | null | undefined
+-  onChooseSubclass: (sub: Any) => void
+-}
+-
+-export function LevelPopup({ open, onClose, char, cls, onChooseSubclass }: LevelPopupProps) {
+-  if (!open) return null
+-  const { from, to } = open
+-  const hd = CLASS_HIT_DICE[char.className as keyof typeof CLASS_HIT_DICE] || 8
+-  const prof = calcProfBonus(to)
+-  const prevProf = calcProfBonus(from)
+-  const profChanged = prof !== prevProf
+-  const conMod = calcMod(totalScore(char, "con"))
+-  const levelFeatures = (cls?.features || []).filter((f: Any) => f.level === to)
+-  const classSource = char.classSource || (cls?.source || "")
+-  const subs = (cls?.subclasses || []).filter((s: Any) => s.classSource === classSource || s.source === classSource)
+-  const hasSubclass = Boolean(char.subclass)
+-  const showSubclassPicker = !hasSubclass && subs.length > 0 && to >= (SUBCLASS_LEVELS[char.className as keyof typeof SUBCLASS_LEVELS] || 3)
+-
+-  // ASI em níveis 4, 8, 12, 16, 19
+-  const asiLevels = [4, 8, 12, 16, 19]
+-  const hasASI = asiLevels.includes(to)
+-
+-  return (
+-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
+-      <div className="bg-card border border-white/10 rounded-xl p-6 w-full max-w-md max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+-        <h2 className="text-lg font-bold text-fg mb-2">Nível {to}</h2>
+-        <p className="text-xs text-muted mb-6">Você passou do nível {from} para o nível {to}. Confira o que ganhou.</p>
+-
+-        <div className="space-y-3 mb-6">
+-          <div className="border border-white/10 rounded p-3 bg-white/5">
+-            <div className="flex justify-between text-sm"><span>Dado de vida</span><span>d{hd}</span></div>
+-            <div className="flex justify-between text-sm mt-1"><span>PV ganhos (média)</span><span>{Math.ceil(hd / 2) + 1 + conMod}</span></div>
+-            {profChanged && <div className="flex justify-between text-sm mt-1"><span>Bônus de proficiência</span><span>{signed(prof)}</span></div>}
+-            {hasASI && <div className="flex justify-between text-sm mt-1"><span>Aumento de atributo</span><span>+2 (ou 1 talento)</span></div>}
+-          </div>
+-
+-          {levelFeatures.length > 0 && (
+-            <div>
+-              <p className="text-xs text-muted mb-2">Características da classe neste nível:</p>
+-              <div className="space-y-1">
+-                {levelFeatures.map((f: Any, i: number) => (
+-                  <details key={i} className="text-sm border border-white/10 rounded bg-white/5">
+-                    <summary className="cursor-pointer py-1 px-2 text-fg">{f.name}</summary>
+-                    <div className="mt-1 text-xs text-muted whitespace-pre-wrap">{entryText(f.entries) || ""}</div>
+-                  </details>
+-                ))}
+-              </div>
+-            </div>
+-          )}
+-
+-          {showSubclassPicker && (
+-            <div>
+-              <p className="text-xs text-muted mb-2">Escolha sua subclasse:</p>
+-              <div className="space-y-1">
+-                {subs.map((s: Any) => (
+-                  <button key={keyOf(s)} type="button" className="w-full text-left border border-white/10 rounded px-3 py-2 bg-card text-sm hover:bg-white/10 text-fg"
+-                    onClick={() => { onChooseSubclass(s); onClose() }}>
+-                    {s.name} <span className="text-xs text-muted">[{s.source || "?"}]</span>
+-                  </button>
+-                ))}
+-              </div>
+-            </div>
+-          )}
+-        </div>
+-
+-        <div className="flex justify-end gap-2 mt-6">
+-          <Button variant="outline" onClick={onClose}>Fechar</Button>
+-        </div>
+-      </div>
+-    </div>
+-  )
+-}
+\ No newline at end of file
+diff --git a/app/src/components/characters/sheet/components/Pressable.tsx b/app/src/components/characters/sheet/components/Pressable.tsx
+deleted file mode 100644
+index 530f5b6..0000000
+--- a/app/src/components/characters/sheet/components/Pressable.tsx
++++ /dev/null
+@@ -1,38 +0,0 @@
+-import { useEffect, useState, type ReactNode } from "react"
+-
+-const LONG_PRESS_MS = 700
+-
+-interface PressableProps {
+-  children: ReactNode
+-  onTap?: () => void
+-  onLongPress?: () => void
+-  className?: string
+-}
+-
+-export function Pressable({ children, onTap, onLongPress, className }: PressableProps) {
+-  const [timer, setTimer] = useState<ReturnType<typeof setTimeout> | null>(null)
+-  const [longFired, setLongFired] = useState(false)
+-
+-  useEffect(() => {
+-    return () => {
+-      if (timer) clearTimeout(timer)
+-    }
+-  }, [timer])
+-
+-  const begin = () => {
+-    setLongFired(false)
+-    setTimer(setTimeout(() => { setTimer(null); setLongFired(true); onLongPress?.() }, LONG_PRESS_MS))
+-  }
+-  const end = () => {
+-    if (timer) {
+-      clearTimeout(timer)
+-      setTimer(null)
+-      if (!longFired) onTap?.()
+-    }
+-  }
+-  return (
+-    <div className={className} onPointerDown={begin} onPointerUp={end} onPointerLeave={end} onPointerCancel={end}>
+-      {children}
+-    </div>
+-  )
+-}
+\ No newline at end of file
+diff --git a/app/src/components/characters/sheet/components/RollResultPopup.tsx b/app/src/components/characters/sheet/components/RollResultPopup.tsx
+deleted file mode 100644
+index cc51688..0000000
+--- a/app/src/components/characters/sheet/components/RollResultPopup.tsx
++++ /dev/null
+@@ -1,26 +0,0 @@
+-import { Button } from "@/components/ui/button"
+-
+-interface RollResultPopupProps {
+-  open: { label: string; roll: number; total: number; result: number } | null
+-  onClose: () => void
+-}
+-
+-export function RollResultPopup({ open, onClose }: RollResultPopupProps) {
+-  if (!open) return null
+-  const isCrit = open.roll === 20
+-  const isFail = open.roll === 1
+-  const color = isCrit ? "text-success" : isFail ? "text-danger" : "text-accent"
+-  const labelCrit = isCrit ? " CRÍTICO!" : isFail ? " FALHA CRÍTICA!" : ""
+-  return (
+-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
+-      <div className="bg-card border border-white/10 rounded-xl p-6 w-full max-w-md text-center" onClick={(e) => e.stopPropagation()}>
+-        <div className={`text-6xl font-bold mb-2 ${color}`}>{open.roll}</div>
+-        <div className="text-sm text-muted mb-4">{open.label}{labelCrit}</div>
+-        <div className="text-lg font-bold text-fg mb-6">
+-          Total: {open.total} (d20 {open.roll} {open.total >= 0 ? "+" : ""}{open.total - open.roll})
+-        </div>
+-        <Button onClick={onClose} className="w-full">OK</Button>
+-      </div>
+-    </div>
+-  )
+-}
+\ No newline at end of file
+diff --git a/app/src/components/characters/sheet/components/Stat.tsx b/app/src/components/characters/sheet/components/Stat.tsx
+deleted file mode 100644
+index 3a9759b..0000000
+--- a/app/src/components/characters/sheet/components/Stat.tsx
++++ /dev/null
+@@ -1,21 +0,0 @@
+-import type { ReactNode } from "react"
+-import { Pressable } from "./Pressable"
+-
+-interface StatProps {
+-  label: string
+-  value: ReactNode
+-  editable?: boolean
+-  onTap?: () => void
+-  onLongPress?: () => void
+-  edited?: boolean
+-}
+-
+-export function Stat({ label, value, editable = false, onTap, onLongPress, edited }: StatProps) {
+-  return (
+-    <Pressable onTap={onTap} onLongPress={editable ? onLongPress : undefined}
+-      className={`p-3 border border-white/10 rounded-lg bg-white/5 text-center flex flex-col items-center gap-1 cursor-pointer`}>
+-      <div className="text-xs text-muted">{label}</div>
+-      <div className={`font-mono font-bold ${edited ? 'text-accent' : 'text-fg'}`}>{value}</div>
+-    </Pressable>
+-  )
+-}
+\ No newline at end of file
+diff --git a/app/src/components/characters/sheet/components/SubTabs.tsx b/app/src/components/characters/sheet/components/SubTabs.tsx
+deleted file mode 100644
+index 69acb71..0000000
+--- a/app/src/components/characters/sheet/components/SubTabs.tsx
++++ /dev/null
+@@ -1,24 +0,0 @@
+-import { useState, type ReactNode } from "react"
+-
+-interface SubTabsProps {
+-  items: { label: string; content: ReactNode }[]
+-}
+-
+-export function SubTabs({ items }: SubTabsProps) {
+-  const [active, setActive] = useState(0)
+-  return (
+-    <div className="space-y-3">
+-      <div className="flex gap-1 overflow-x-auto pb-1">
+-        {items.map((it, i) => (
+-          <button key={i} type="button" onClick={() => setActive(i)}
+-            className={`px-3 py-1.5 rounded-lg text-sm font-medium border border-transparent transition-colors ${active === i ? 'bg-accent text-white' : 'bg-white/5 text-fg border-b-2 border-white/10'}`}>
+-            {it.label}
+-          </button>
+-        ))}
+-      </div>
+-      <div className="border border-white/10 rounded-lg p-3 bg-white/5 max-h-96 overflow-y-auto text-sm">
+-        {items[active]?.content}
+-      </div>
+-    </div>
+-  )
+-}
+\ No newline at end of file
+diff --git a/app/src/components/characters/sheet/context.ts b/app/src/components/characters/sheet/context.ts
+new file mode 100644
+index 0000000..c503b71
+--- /dev/null
++++ b/app/src/components/characters/sheet/context.ts
+@@ -0,0 +1,81 @@
++import { createContext, useContext } from "react"
++import { calcMod, calcProfBonus, CLASS_SAVES, SKILL_KEY_TO_PT } from "@/data/characters/constants"
++import { armorClass, hitPoints, maxHp, totalScore } from "@/data/characters/compendium"
++import { resolveField, type Any } from "./calc"
++
++export interface EditSpec {
++  field: string
++  label: string
++  kind: "number" | "skill" | "hp"
++  /** Valor calculado automaticamente (sem edição manual). */
++  computed: number
++  /** Só para perícias. */
++  skill?: { name: string; abil: string }
++}
++
++export interface Sheet {
++  char: Any
++  update: (patch: Any) => void
++  cls: Any | null
++  level: number
++  prof: number
++  score: (a: string) => number
++  mod: (a: string) => number
++  saves: string[]
++  saveBonus: (a: string) => number
++  skillKey: (name: string) => string
++  isProf: (name: string) => boolean
++  isExpert: (name: string) => boolean
++  skillBonusWith: (abil: string, prof: boolean, expert: boolean) => number
++  skillBonus: (s: { name: string; abil: string }) => number
++  ac: number
++  acComputed: number
++  init: number
++  hp: number
++  hpMax: number
++  hpMaxComputed: number
++  field: (field: string, computed: number | string) => { value: number | string; edited: boolean }
++  openEdit: (spec: EditSpec) => void
++  openLevel: (to: number) => void
++}
++
++export const SheetContext = createContext<Sheet | null>(null)
++export function useSheet(): Sheet {
++  const v = useContext(SheetContext)
++  if (!v) throw new Error("useSheet precisa de <SheetContext.Provider>")
++  return v
++}
++
++const PT_TO_KEY: Record<string, string> = Object.fromEntries(Object.entries(SKILL_KEY_TO_PT).map(([k, v]) => [v, k]))
++
++export function buildSheet(char: Any, update: (patch: Any) => void, cls: Any | null, openEdit: (s: EditSpec) => void, openLevel: (to: number) => void): Sheet {
++  const level = char.level || 1
++  const prof = calcProfBonus(level)
++  const score = (a: string) => totalScore(char, a)
++  const mod = (a: string) => Number(calcMod(score(a)))
++  const saves: string[] = (CLASS_SAVES as Record<string, string[]>)[char.className] || []
++  const profList: string[] = char.proficiencies || []
++  const expList: string[] = char.skillExpertise || []
++  const skillKey = (name: string) => PT_TO_KEY[name] || name
++  const inList = (list: string[], name: string) => list.some((p) => SKILL_KEY_TO_PT[p] === name || p === name)
++  const isProf = (name: string) => inList(profList, name)
++  const isExpert = (name: string) => inList(expList, name)
++  const skillBonusWith = (abil: string, p: boolean, e: boolean) => mod(abil) + (p ? prof : 0) + (e ? prof : 0)
++  const hpMaxComputed = hitPoints(char.className, level, score("con"))
++  const hpMax = maxHp(char)
++  const hp = Math.min(Number(char.hp?.current ?? hpMax), hpMax)
++  const ac = armorClass(char)
++  const acField = resolveField(char.manualEdits, "ac", ac)
++  return {
++    char, update, cls, level, prof, score, mod, saves,
++    saveBonus: (a) => mod(a) + (saves.includes(a) ? prof : 0),
++    skillKey, isProf, isExpert, skillBonusWith,
++    skillBonus: (s) => skillBonusWith(s.abil, isProf(s.name), isExpert(s.name)),
++    ac: Number(acField.value) || ac,
++    acComputed: ac,
++    init: mod("dex"),
++    hp, hpMax, hpMaxComputed,
++    field: (field, computed) => resolveField(char.manualEdits, field, computed),
++    openEdit, openLevel,
++  }
++}
+diff --git a/app/src/components/characters/sheet/roller.tsx b/app/src/components/characters/sheet/roller.tsx
+new file mode 100644
+index 0000000..a35ac08
+--- /dev/null
++++ b/app/src/components/characters/sheet/roller.tsx
+@@ -0,0 +1,119 @@
++import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react"
++import { Button } from "@/components/ui/button"
++import { rollD20, rollDamage, type D20Roll, type DamageRoll, type RollMode } from "@/utils/dice"
++import { Modal } from "./ui"
++import { signed } from "./calc"
++
++export interface DamageSpec { label: string; formula: string; flat: number; type?: string }
++
++type Popup =
++  | { kind: "d20"; label: string; bonus: number; roll: D20Roll; damage?: DamageSpec }
++  | { kind: "damage"; label: string; spec: DamageSpec; roll: DamageRoll }
++
++interface RollApi {
++  check: (label: string, bonus: number) => void
++  attack: (label: string, bonus: number, damage?: DamageSpec) => void
++  damage: (spec: DamageSpec, crit?: boolean) => void
++  history: string[]
++  clearHistory: () => void
++}
++
++const Ctx = createContext<RollApi | null>(null)
++export function useRoll(): RollApi {
++  const v = useContext(Ctx)
++  if (!v) throw new Error("useRoll precisa de <RollProvider>")
++  return v
++}
++
++/** Cores: crítico = verde, falha crítica = vermelho, demais = cor do tema. */
++export function rollTone(crit: boolean, fumble: boolean) {
++  if (crit) return { state: "crit", box: "border-success bg-success/10", text: "text-success" }
++  if (fumble) return { state: "fumble", box: "border-danger bg-danger/10", text: "text-danger" }
++  return { state: "normal", box: "border-accent bg-accent/10", text: "text-accent" }
++}
++
++export function RollProvider({ children }: { children: ReactNode }) {
++  const [popup, setPopup] = useState<Popup | null>(null)
++  const [mode, setMode] = useState<RollMode>("normal")
++  const [history, setHistory] = useState<string[]>([])
++  const log = useCallback((line: string) => setHistory((h) => [line, ...h].slice(0, 12)), [])
++
++  const doD20 = useCallback((label: string, bonus: number, m: RollMode, damage?: DamageSpec) => {
++    const roll = rollD20(bonus, m)
++    log(`${label}: d20 ${roll.rolls.join("/")} ${signed(bonus)} = ${roll.total}${roll.crit ? " (crítico)" : roll.fumble ? " (falha crítica)" : ""}`)
++    setPopup({ kind: "d20", label, bonus, roll, damage })
++  }, [log])
++
++  const doDamage = useCallback((spec: DamageSpec, crit: boolean) => {
++    const roll = rollDamage(spec.formula, spec.flat, crit)
++    log(`${spec.label}: ${roll.total}${crit ? " (crítico)" : ""}`)
++    setPopup({ kind: "damage", label: spec.label, spec, roll })
++  }, [log])
++
++  const api = useMemo<RollApi>(() => ({
++    check: (label, bonus) => doD20(label, bonus, mode),
++    attack: (label, bonus, damage) => doD20(label, bonus, mode, damage),
++    damage: (spec, crit = false) => doDamage(spec, crit),
++    history,
++    clearHistory: () => setHistory([]),
++  }), [doD20, doDamage, mode, history])
++
++  const changeMode = (m: RollMode) => {
++    setMode(m)
++    if (popup?.kind === "d20") doD20(popup.label, popup.bonus, m, popup.damage)
++  }
++
++  return (
++    <Ctx.Provider value={api}>
++      {children}
++      {popup && (
++        <Modal onClose={() => setPopup(null)} footer={<>
++          {popup.kind === "d20" && popup.damage && <Button onClick={() => doDamage({ ...popup.damage!, label: `Dano: ${popup.damage!.label}` }, popup.roll.crit)}>Rolar dano</Button>}
++          <Button variant="outline" onClick={() => popup.kind === "d20" ? doD20(popup.label, popup.bonus, mode, popup.damage) : doDamage(popup.spec, popup.roll.crit)}>Rolar de novo</Button>
++          <Button variant="outline" onClick={() => setPopup(null)}>Fechar</Button>
++        </>}>
++          {popup.kind === "d20" ? <D20View popup={popup} mode={mode} onMode={changeMode} /> : <DamageView popup={popup} />}
++        </Modal>
++      )}
++    </Ctx.Provider>
++  )
++}
++
++function D20View({ popup, mode, onMode }: { popup: Extract<Popup, { kind: "d20" }>; mode: RollMode; onMode: (m: RollMode) => void }) {
++  const { roll } = popup
++  const tone = rollTone(roll.crit, roll.fumble)
++  return (
++    <div data-testid="roll-popup" data-roll-state={tone.state} className={`space-y-3 rounded-xl border-2 p-4 text-center ${tone.box}`}>
++      <div className="text-sm text-muted">{popup.label}</div>
++      <div data-testid="roll-total" className={`text-6xl font-bold ${tone.text}`}>{roll.total}</div>
++      {(roll.crit || roll.fumble) && <div className={`text-lg font-bold ${tone.text}`}>{roll.crit ? "Crítico!" : "Falha crítica!"}</div>}
++      <div className="flex items-center justify-center gap-2 font-mono text-sm text-fg">
++        {roll.rolls.map((r, i) => <span key={i} className={`rounded border px-2 py-1 ${r === roll.natural && (roll.rolls.length === 1 || roll.rolls.indexOf(r) === i) ? "border-white/40 font-bold" : "border-white/10 opacity-50 line-through"}`}>d20: {r}</span>)}
++        <span>{signed(popup.bonus)}</span>
++      </div>
++      <div className="flex justify-center gap-1">
++        {([["normal", "Normal"], ["advantage", "Vantagem"], ["disadvantage", "Desvantagem"]] as [RollMode, string][]).map(([m, label]) => (
++          <button key={m} type="button" aria-pressed={mode === m} onClick={() => onMode(m)}
++            className={`rounded-lg px-2 py-1 text-xs ${mode === m ? "bg-accent text-white" : "bg-white/5 text-fg"}`}>{label}</button>
++        ))}
++      </div>
++    </div>
++  )
++}
++
++function DamageView({ popup }: { popup: Extract<Popup, { kind: "damage" }> }) {
++  const { roll } = popup
++  const tone = rollTone(roll.crit, false)
++  return (
++    <div data-testid="roll-popup" data-roll-state={tone.state} className={`space-y-3 rounded-xl border-2 p-4 text-center ${tone.box}`}>
++      <div className="text-sm text-muted">{popup.label}</div>
++      <div data-testid="roll-total" className={`text-6xl font-bold ${tone.text}`}>{roll.total}</div>
++      {popup.spec.type && <div className="text-sm text-fg">{popup.spec.type}</div>}
++      {roll.crit && <div className={`text-lg font-bold ${tone.text}`}>Dano crítico (dados dobrados)</div>}
++      <div className="font-mono text-sm text-fg">
++        {roll.dice.map((g, i) => <span key={i} className="mr-2">[{g.join(", ")}]</span>)}
++        {roll.flat !== 0 && <span>{signed(roll.flat)}</span>}
++      </div>
++    </div>
++  )
++}
+diff --git a/app/src/components/characters/sheet/tabs/AddItemDialog.tsx b/app/src/components/characters/sheet/tabs/AddItemDialog.tsx
+new file mode 100644
+index 0000000..a7dba54
+--- /dev/null
++++ b/app/src/components/characters/sheet/tabs/AddItemDialog.tsx
+@@ -0,0 +1,77 @@
++import { useMemo, useState } from "react"
++import { filterCatalog, isShield, loadCatalog, toArmor, toGear, toShield, toWeapon, type CatalogKind } from "@/data/characters/catalog"
++import { useLoad } from "@/data/characters/compendium"
++import { Modal, FIELD } from "../ui"
++import type { Any } from "../calc"
++import { ItemForm, type FormKind } from "./ItemForm"
++
++const TITLES: Record<CatalogKind, string> = { weapon: "Adicionar arma", armor: "Adicionar armadura ou escudo", item: "Adicionar item" }
++
++function summary(it: Any, kind: CatalogKind): string {
++  if (kind === "weapon") return `${it.dmg1 || "—"} ${it.weaponCategory === "martial" ? "· marcial" : it.weaponCategory === "simple" ? "· simples" : ""}`
++  if (kind === "armor") return isShield(it) ? `Escudo +${it.ac || 2} CA` : `CA ${it.ac || "—"} · ${it.type}`
++  return it.rarity && it.rarity !== "none" ? String(it.rarity) : it.weight ? `${it.weight} lb` : ""
++}
++
++/** Adicionar um item OFICIAL (dados do app) ou PERSONALIZADO. onAdd recebe a lista de destino já resolvida. */
++export function AddItemDialog({ kind, onAdd, onClose }: { kind: CatalogKind; onAdd: (list: "weapons" | "armors" | "shields" | "items", item: Any) => void; onClose: () => void }) {
++  const [mode, setMode] = useState<"official" | "custom">("official")
++  const [q, setQ] = useState("")
++  const catalog = useLoad(loadCatalog)
++
++  const results = useMemo(() => {
++    const all = filterCatalog(catalog.value || [], kind)
++    const term = q.trim().toLowerCase()
++    const list = term ? all.filter((i) => String(i.name).toLowerCase().includes(term)) : all
++    return [...list].sort((a, b) => {
++      const sa = String(a.name).toLowerCase().startsWith(term) ? 0 : 1
++      const sb = String(b.name).toLowerCase().startsWith(term) ? 0 : 1
++      return sa - sb || String(a.name).localeCompare(String(b.name))
++    }).slice(0, 60)
++  }, [catalog.value, kind, q])
++
++  const pick = (it: Any) => {
++    if (kind === "weapon") onAdd("weapons", toWeapon(it))
++    else if (kind === "armor") isShield(it) ? onAdd("shields", toShield(it)) : onAdd("armors", toArmor(it))
++    else onAdd("items", toGear(it))
++    onClose()
++  }
++
++  const custom = (k: FormKind, item: Any) => {
++    onAdd(k === "weapon" ? "weapons" : k === "armor" ? "armors" : k === "shield" ? "shields" : "items", item)
++    onClose()
++  }
++
++  return (
++    <Modal title={TITLES[kind]} onClose={onClose} wide>
++      <div className="space-y-3">
++        <div className="flex gap-1">
++          {([["official", "Oficial"], ["custom", "Personalizado"]] as const).map(([m, label]) => (
++            <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
++              className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium ${mode === m ? "bg-accent text-white" : "bg-white/5 text-fg"}`}>{label}</button>
++          ))}
++        </div>
++
++        {mode === "official" ? (
++          <div className="space-y-2">
++            <input className={FIELD} placeholder="Buscar pelo nome…" aria-label="Buscar" value={q} onChange={(e) => setQ(e.target.value)} />
++            {catalog.error && <p role="alert" className="text-sm text-danger">Não foi possível carregar o catálogo: {catalog.error}</p>}
++            {!catalog.value && !catalog.error && <p className="text-sm text-muted">Carregando catálogo…</p>}
++            <div className="space-y-1" data-testid="catalog-results">
++              {results.map((it, i) => (
++                <button key={`${it.name}-${it.source}-${i}`} type="button" onClick={() => pick(it)}
++                  className="flex w-full min-w-0 items-center justify-between gap-2 rounded border border-white/10 bg-card px-3 py-2 text-left text-sm text-fg hover:bg-white/10">
++                  <span className="min-w-0 break-words">{it.name} <span className="text-xs text-muted">[{it.source}]</span></span>
++                  <span className="shrink-0 text-xs text-muted">{summary(it, kind)}</span>
++                </button>
++              ))}
++              {catalog.value && results.length === 0 && <p className="text-sm text-muted">Nada encontrado. Use a aba Personalizado.</p>}
++            </div>
++          </div>
++        ) : (
++          <ItemForm kind={kind === "armor" ? "armor" : kind} submitLabel="Adicionar" onSubmit={custom} onCancel={onClose} />
++        )}
++      </div>
++    </Modal>
++  )
++}
+diff --git a/app/src/components/characters/sheet/tabs/AttackRow.tsx b/app/src/components/characters/sheet/tabs/AttackRow.tsx
+new file mode 100644
+index 0000000..032a5f7
+--- /dev/null
++++ b/app/src/components/characters/sheet/tabs/AttackRow.tsx
+@@ -0,0 +1,32 @@
++import type { ReactNode } from "react"
++import { Button } from "@/components/ui/button"
++import { signed, weaponStats, type Any } from "../calc"
++import { useRoll } from "../roller"
++import { useSheet } from "../context"
++
++/** Linha de arma com rolagem de acerto e de dano (aba Combate e aba Equipamento). */
++export function AttackRow({ w, extra }: { w: Any; extra?: ReactNode }) {
++  const { char } = useSheet()
++  const roll = useRoll()
++  const st = weaponStats(char, w)
++  const spec = { label: w.name, formula: st.dmg1, flat: st.flat, type: st.dmgType }
++  return (
++    <div className="min-w-0 space-y-2 rounded-lg border border-white/10 bg-white/5 p-3" data-testid="attack-row">
++      <div className="flex min-w-0 items-start justify-between gap-2">
++        <div className="min-w-0">
++          <p className="break-words font-semibold text-fg">{w.name}</p>
++          <p className="break-words text-xs text-muted">
++            {signed(st.attack)} para acertar · {st.dmgLabel} {st.dmgType}
++            {w.dmg2 ? ` · versátil ${w.dmg2}` : ""}
++          </p>
++          {Array.isArray(w.properties) && w.properties.length > 0 && <p className="break-words text-[11px] text-muted">{w.properties.join(", ")}</p>}
++        </div>
++        {extra}
++      </div>
++      <div className="grid grid-cols-2 gap-2">
++        <Button size="sm" onClick={() => roll.attack(`Ataque: ${w.name}`, st.attack, spec)}>Atacar {signed(st.attack)}</Button>
++        <Button size="sm" variant="outline" onClick={() => roll.damage({ ...spec, label: `Dano: ${w.name}` })}>Dano {st.dmgLabel}</Button>
++      </div>
++    </div>
++  )
++}
+diff --git a/app/src/components/characters/sheet/tabs/CombatTab.tsx b/app/src/components/characters/sheet/tabs/CombatTab.tsx
+new file mode 100644
+index 0000000..72ce0ff
+--- /dev/null
++++ b/app/src/components/characters/sheet/tabs/CombatTab.tsx
+@@ -0,0 +1,49 @@
++import { Button } from "@/components/ui/button"
++import { signed } from "../calc"
++import { AbilityGrid } from "../AbilityGrid"
++import { useRoll } from "../roller"
++import { useSheet } from "../context"
++import { Section, Stat } from "../ui"
++import { AttackRow } from "./AttackRow"
++
++export function CombatTab() {
++  const s = useSheet()
++  const roll = useRoll()
++  const { char, update } = s
++  const ac = s.field("ac", s.acComputed)
++  const init = s.field("init", s.init)
++  const hpEdited = char.hp?.maxOverride !== undefined
++  const temp = Number(char.hp?.temp) || 0
++  const setHp = (current: number) => update({ hp: { ...char.hp, max: s.hpMax, current: Math.max(0, Math.min(s.hpMax, current)) } })
++  const equipped: any[] = (char.weapons || []).filter((w: any) => w.equipped)
++
++  return (
++    <div className="space-y-4">
++      <div className="grid grid-cols-3 gap-2">
++        <Stat label="CA" testId="ac" value={ac.value} edited={ac.edited} onLongPress={() => s.openEdit({ field: "ac", label: "CA", kind: "number", computed: s.acComputed })} />
++        <Stat label="Iniciativa" testId="init" value={signed(Number(init.value))} edited={init.edited}
++          onTap={() => roll.check("Iniciativa", Number(init.value))}
++          onLongPress={() => s.openEdit({ field: "init", label: "Iniciativa", kind: "number", computed: s.init })} />
++        <Stat label="PV" testId="hp" value={`${s.hp}/${s.hpMax}`} edited={hpEdited} onLongPress={() => s.openEdit({ field: "hp", label: "PV", kind: "hp", computed: s.hpMaxComputed })} />
++      </div>
++
++      <div className="flex flex-wrap justify-center gap-2">
++        {[-5, -1, 1, 5].map((d) => <Button key={d} variant="outline" onClick={() => setHp(s.hp + d)}>{signed(d)} PV</Button>)}
++      </div>
++      <div className="flex flex-wrap items-center justify-center gap-2 text-sm text-fg">
++        <span>PV temporários: <b data-testid="temp-hp">{temp}</b></span>
++        <Button size="sm" variant="outline" onClick={() => update({ hp: { ...char.hp, temp: Math.max(0, temp - 1) } })}>−</Button>
++        <Button size="sm" variant="outline" onClick={() => update({ hp: { ...char.hp, temp: temp + 1 } })}>+</Button>
++      </div>
++      <Button variant="outline" onClick={() => update({ hp: { ...char.hp, max: s.hpMax, current: s.hpMax, temp: 0 }, spellSlotsUsed: {} })}>Descanso longo</Button>
++
++      <Section title="Ataques">
++        {equipped.length === 0
++          ? <p className="text-sm text-muted">Nenhuma arma equipada. Equipe armas na aba Equipamento.</p>
++          : <div className="space-y-2">{equipped.map((w, i) => <AttackRow key={w.id || `${w.name}-${i}`} w={w} />)}</div>}
++      </Section>
++
++      <AbilityGrid />
++    </div>
++  )
++}
+diff --git a/app/src/components/characters/sheet/tabs/EquipmentTab.tsx b/app/src/components/characters/sheet/tabs/EquipmentTab.tsx
+new file mode 100644
+index 0000000..6cee857
+--- /dev/null
++++ b/app/src/components/characters/sheet/tabs/EquipmentTab.tsx
+@@ -0,0 +1,142 @@
++import { useState } from "react"
++import { Button } from "@/components/ui/button"
++import type { CatalogKind } from "@/data/characters/catalog"
++import { AddButton, Modal, Section } from "../ui"
++import { capacityLb, carriedWeight, COIN_KEYS, COIN_LABELS, coinsInGp, type Any } from "../calc"
++import { useSheet } from "../context"
++import { AddItemDialog } from "./AddItemDialog"
++import { AttackRow } from "./AttackRow"
++import { ItemForm, type FormKind } from "./ItemForm"
++
++type ListKey = "weapons" | "armors" | "shields" | "items"
++const ARMOR_PT: Record<string, string> = { LA: "Leve", MA: "Média", HA: "Pesada" }
++const FORM_KIND: Record<ListKey, FormKind> = { weapons: "weapon", armors: "armor", shields: "shield", items: "item" }
++const bonusN = (v: unknown) => Number(String(v ?? 0).replace("+", "")) || 0
++
++function EquipToggle({ on, onClick, label = "Equipada" }: { on: boolean; onClick: () => void; label?: string }) {
++  return (
++    <button type="button" aria-pressed={on} onClick={onClick}
++      className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium ${on ? "bg-accent text-white" : "bg-white/10 text-fg"}`}>
++      {on ? `✓ ${label}` : "Guardada"}
++    </button>
++  )
++}
++
++export function EquipmentTab() {
++  const s = useSheet()
++  const { char, update } = s
++  const [adding, setAdding] = useState<CatalogKind | null>(null)
++  const [editing, setEditing] = useState<{ list: ListKey; index: number } | null>(null)
++
++  const list = (k: ListKey): Any[] => char[k] || []
++  const addTo = (k: ListKey, item: Any) => update({ [k]: [...list(k), item] })
++  const replaceAt = (k: ListKey, i: number, item: Any) => update({ [k]: list(k).map((x, j) => (j === i ? item : x)) })
++  const removeAt = (k: ListKey, i: number) => update({ [k]: list(k).filter((_, j) => j !== i) })
++  /** Armadura e escudo: só um de cada equipado por vez. Armas e itens: livre. */
++  const toggleEquip = (k: ListKey, i: number) => {
++    const exclusive = k === "armors" || k === "shields"
++    update({ [k]: list(k).map((x, j) => (j === i ? { ...x, equipped: !x.equipped } : exclusive ? { ...x, equipped: false } : x)) })
++  }
++  const setQty = (i: number, qty: number) => replaceAt("items", i, { ...list("items")[i], quantity: Math.max(1, qty) })
++  const setCoin = (k: string, value: number) => update({ currency: { ...(char.currency || {}), [k]: Math.max(0, Math.floor(Number.isFinite(value) ? value : 0)) } })
++
++  const defense = [
++    ...list("armors").map((item, index) => ({ list: "armors" as ListKey, item, index })),
++    ...list("shields").map((item, index) => ({ list: "shields" as ListKey, item, index })),
++  ]
++  const weight = carriedWeight(char)
++  const capacity = capacityLb(char)
++  const editingItem = editing ? list(editing.list)[editing.index] : null
++
++  return (
++    <div className="space-y-6">
++      <Section title="Armas" action={<AddButton onClick={() => setAdding("weapon")}>+ Adicionar arma</AddButton>}>
++        <div className="space-y-2">
++          {list("weapons").map((w, i) => (
++            <AttackRow key={w.id || `${w.name}-${i}`} w={w} extra={
++              <div className="flex shrink-0 flex-col items-end gap-1">
++                <EquipToggle on={!!w.equipped} onClick={() => toggleEquip("weapons", i)} />
++                <button type="button" className="text-xs text-accent underline" onClick={() => setEditing({ list: "weapons", index: i })}>Editar</button>
++              </div>
++            } />
++          ))}
++        </div>
++      </Section>
++
++      <Section title="Armadura e escudo" action={<AddButton onClick={() => setAdding("armor")}>+ Adicionar</AddButton>}>
++        <p className="text-sm text-fg">CA atual: <b data-testid="equip-ac">{s.ac}</b></p>
++        {defense.length === 0 && <p className="text-sm text-muted">Nenhuma armadura ou escudo. Sem armadura, a CA é 10 + Destreza.</p>}
++        <div className="space-y-2">
++          {defense.map(({ list: k, item, index }) => (
++            <div key={item.id || `${k}-${index}`} data-testid="defense-row" className="min-w-0 space-y-1 rounded-lg border border-white/10 bg-white/5 p-3">
++              <div className="flex min-w-0 items-start justify-between gap-2">
++                <div className="min-w-0">
++                  <p className="break-words font-semibold text-fg">{item.name} <span className="text-xs font-normal text-muted">{k === "shields" ? "Escudo" : "Armadura"}</span></p>
++                  <p className="break-words text-xs text-muted">
++                    {k === "shields" ? `+${(Number(item.ac) || 2) + bonusN(item.bonusAc)} CA` : `CA ${(Number(item.ac) || 10) + bonusN(item.bonusAc)} · ${ARMOR_PT[String(item.type || "").split("|")[0]] || "Leve"}`}
++                    {item.stealth ? " · desv. Furtividade" : ""}{item.strength ? ` · For ${item.strength}` : ""}
++                  </p>
++                </div>
++                <div className="flex shrink-0 flex-col items-end gap-1">
++                  <EquipToggle on={!!item.equipped} onClick={() => toggleEquip(k, index)} />
++                  <button type="button" className="text-xs text-accent underline" onClick={() => setEditing({ list: k, index })}>Editar</button>
++                </div>
++              </div>
++            </div>
++          ))}
++        </div>
++      </Section>
++
++      <Section title="Itens" action={<AddButton onClick={() => setAdding("item")}>+ Adicionar item</AddButton>}>
++        {list("items").length === 0 && <p className="text-sm text-muted">Mochila vazia.</p>}
++        <div className="space-y-2">
++          {list("items").map((it, i) => (
++            <div key={it.id || `${it.name}-${i}`} data-testid="item-row" className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/5 p-3">
++              <div className="min-w-0">
++                <p className="break-words font-semibold text-fg">{it.name}</p>
++                <p className="text-xs text-muted">{it.weight ? `${it.weight} lb` : "sem peso"}{it.rarity ? ` · ${it.rarity}` : ""}</p>
++                <button type="button" className="text-xs text-accent underline" onClick={() => setEditing({ list: "items", index: i })}>Editar</button>
++              </div>
++              <div className="flex shrink-0 items-center gap-1">
++                <Button size="sm" variant="outline" aria-label={`Diminuir ${it.name}`} onClick={() => setQty(i, (Number(it.quantity) || 1) - 1)}>−</Button>
++                <span className="w-7 text-center font-mono text-fg" data-testid="item-qty">{Number(it.quantity) || 1}</span>
++                <Button size="sm" variant="outline" aria-label={`Aumentar ${it.name}`} onClick={() => setQty(i, (Number(it.quantity) || 1) + 1)}>+</Button>
++              </div>
++            </div>
++          ))}
++        </div>
++        <p className={`text-xs ${weight > capacity ? "text-danger" : "text-muted"}`} data-testid="weight">Carga: {Math.round(weight * 10) / 10} / {capacity} lb{weight > capacity ? " (sobrecarregado)" : ""}</p>
++      </Section>
++
++      <Section title="Moedas">
++        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
++          {COIN_KEYS.map((k) => (
++            <div key={k} className="min-w-0 rounded-lg border border-white/10 bg-white/5 p-2 text-center">
++              <label className="block text-xs text-muted" htmlFor={`coin-${k}`}>{COIN_LABELS[k]} ({k})</label>
++              <input id={`coin-${k}`} aria-label={`Moeda ${k}`} className="mt-1 w-full rounded border border-white/10 bg-card px-1 py-1 text-center font-mono text-fg"
++                inputMode="numeric" value={String(Number(char.currency?.[k]) || 0)} onChange={(e) => setCoin(k, Number(e.target.value.replace(/\D/g, "")))} />
++              <div className="mt-1 flex justify-center gap-1">
++                <Button size="sm" variant="outline" aria-label={`Menos 1 ${k}`} onClick={() => setCoin(k, (Number(char.currency?.[k]) || 0) - 1)}>−</Button>
++                <Button size="sm" variant="outline" aria-label={`Mais 1 ${k}`} onClick={() => setCoin(k, (Number(char.currency?.[k]) || 0) + 1)}>+</Button>
++              </div>
++            </div>
++          ))}
++        </div>
++        <p className="text-xs text-muted">Total: <span data-testid="coins-total">{Math.round(coinsInGp(char.currency) * 100) / 100}</span> po</p>
++      </Section>
++
++      {adding && <AddItemDialog kind={adding} onAdd={addTo} onClose={() => setAdding(null)} />}
++
++      {editing && editingItem && (
++        <Modal title={`Editar ${editingItem.name}`} onClose={() => setEditing(null)} wide>
++          {editingItem.desc && <p className="mb-3 whitespace-pre-line break-words text-xs text-muted">{editingItem.desc}</p>}
++          {editing.list === "weapons" && <p className="mb-3 text-xs text-muted">O acerto é calculado a partir do atributo, da proficiência e do bônus mágico.</p>}
++          <ItemForm kind={FORM_KIND[editing.list]} lockKind initial={editingItem} submitLabel="Salvar"
++            onSubmit={(_, item) => { replaceAt(editing.list, editing.index, item); setEditing(null) }}
++            onCancel={() => setEditing(null)}
++            onDelete={editingItem.isDefault ? undefined : () => { removeAt(editing.list, editing.index); setEditing(null) }} />
++        </Modal>
++      )}
++    </div>
++  )
++}
+diff --git a/app/src/components/characters/sheet/tabs/FeaturesTab.tsx b/app/src/components/characters/sheet/tabs/FeaturesTab.tsx
+new file mode 100644
+index 0000000..bbf6da0
+--- /dev/null
++++ b/app/src/components/characters/sheet/tabs/FeaturesTab.tsx
+@@ -0,0 +1,76 @@
++import { useMemo, type ReactNode } from "react"
++import { EntryRenderer } from "@/components/data/EntryRenderer"
++import { loadBackgrounds, useLoad } from "@/data/characters/compendium"
++import { toPlainText, type EntryNode } from "@/utils/entries"
++import { SubTabs, type SubTabItem } from "../SubTabs"
++import { useSheet } from "../context"
++import type { Any } from "../calc"
++
++const clean = (name: unknown) => toPlainText(name as EntryNode).replace(/^(Feature|Característica):\s*/i, "")
++
++/** Cada entrada NOMEADA vira uma subaba; textos soltos ficam juntos em "Descrição". */
++export function splitEntries(entries: unknown): SubTabItem[] {
++  const list = Array.isArray(entries) ? entries : entries == null ? [] : [entries]
++  const items: SubTabItem[] = []
++  const loose: unknown[] = []
++  list.forEach((e, i) => {
++    if (e && typeof e === "object" && !Array.isArray(e) && (e as Any).name) {
++      items.push({ id: `n${i}`, label: clean((e as Any).name), content: <EntryRenderer entries={{ ...(e as Any), name: undefined } as EntryNode} /> })
++    } else if (e != null && e !== "") loose.push(e)
++  })
++  if (loose.length) items.unshift({ id: "desc", label: "Descrição", content: <EntryRenderer entries={loose as EntryNode} /> })
++  return items
++}
++
++function featureItems(features: Any[]): SubTabItem[] {
++  return [...features]
++    .sort((a, b) => (a.level || 0) - (b.level || 0))
++    .map((f, i) => ({
++      id: `f${i}`,
++      label: `${clean(f.name)} · ${f.level}`,
++      content: (
++        <div className="space-y-2">
++          <p className="text-xs text-muted">Nível {f.level}{f.source ? ` · ${f.source}` : ""}</p>
++          <EntryRenderer entries={f.entries} />
++        </div>
++      ),
++    }))
++}
++
++export function FeaturesTab() {
++  const { char, cls, level } = useSheet()
++  const backgrounds = useLoad(loadBackgrounds)
++
++  const tabs = useMemo(() => {
++    const out: { id: string; title: string; items: SubTabItem[]; hint?: ReactNode }[] = []
++
++    const classFeatures = (cls?.features || []).filter((f: Any) => (f.level || 1) <= level)
++    out.push({ id: "classe", title: "Classe", items: featureItems(classFeatures) })
++
++    const sub = (cls?.subclasses || []).find((s: Any) => s.name === char.subclass && (!char.subclassSource || s.source === char.subclassSource))
++    const subFeatures = sub ? (cls?.subclassFeatures || []).filter((f: Any) => f.subclassShortName === sub.shortName && f.subclassSource === sub.source && (f.level || 1) <= level) : []
++    out.push({ id: "subclasse", title: "Subclasse", items: featureItems(subFeatures), hint: !char.subclass ? "Nenhuma subclasse escolhida ainda. Escolha ao subir de nível." : undefined })
++
++    out.push({ id: "raca", title: "Raça", items: splitEntries(char.race?.entries) })
++
++    const bgName = typeof char.background === "string" ? char.background : char.background?.name
++    const bg = (backgrounds.value || []).find((b: Any) => b.name === bgName && (!char.backgroundSource || b.source === char.backgroundSource)) || (backgrounds.value || []).find((b: Any) => b.name === bgName)
++    out.push({ id: "antecedente", title: "Antecedente", items: splitEntries(bg?.entries ?? (typeof char.background === "object" ? char.background?.entries : undefined)) })
++
++    const feats = ((Array.isArray(char.feats) ? char.feats : []) as unknown[]).map((f) => (typeof f === "string" ? { name: f } : f)).filter(Boolean) as Any[]
++    out.push({ id: "talentos", title: "Talentos", items: feats.map((f, i) => ({ id: `t${i}`, label: clean(f.name), content: f.entries ? <EntryRenderer entries={f.entries} /> : <p className="text-muted">Sem descrição.</p> })) })
++
++    return out
++  }, [cls, char, level, backgrounds.value])
++
++  const visible = tabs.filter((t) => t.items.length > 0 || t.id === "subclasse" && !char.subclass && (cls?.subclasses || []).length > 0)
++  if (visible.length === 0) return <p className="text-sm text-muted">Sem características.</p>
++
++  return (
++    <SubTabs testId="features-top" items={visible.map((t) => ({
++      id: t.id,
++      label: `${t.title} (${t.items.length})`,
++      content: t.items.length ? <SubTabs testId={`features-${t.id}`} level={1} items={t.items} /> : <p className="text-muted">{t.hint || "Sem características."}</p>,
++    }))} />
++  )
++}
+diff --git a/app/src/components/characters/sheet/tabs/ItemForm.tsx b/app/src/components/characters/sheet/tabs/ItemForm.tsx
+new file mode 100644
+index 0000000..72ce0e6
+--- /dev/null
++++ b/app/src/components/characters/sheet/tabs/ItemForm.tsx
+@@ -0,0 +1,132 @@
++import { useState } from "react"
++import { Button } from "@/components/ui/button"
++import { ABILITY_ABVS, ABILITY_NAMES } from "@/data/characters/constants"
++import { DMG_TYPE_PT, newId, type Any } from "../calc"
++import { FIELD } from "../ui"
++
++export type FormKind = "weapon" | "armor" | "shield" | "item"
++
++const DMG_TYPES = Object.values(DMG_TYPE_PT)
++const str = (v: unknown) => (v === undefined || v === null ? "" : String(v))
++const toNum = (v: string, d = 0) => { const n = Number(v.replace(",", ".")); return Number.isFinite(n) ? n : d }
++
++function Field({ label, children }: { label: string; children: React.ReactNode }) {
++  return <label className="block min-w-0 text-sm text-fg"><span className="mb-1 block text-xs text-muted">{label}</span>{children}</label>
++}
++
++/** Formulário único: criar item personalizado e editar item existente. */
++export function ItemForm({ kind, initial, submitLabel, onSubmit, onCancel, onDelete, lockKind = false }: {
++  kind: FormKind; initial?: Any; submitLabel: string; lockKind?: boolean
++  onSubmit: (kind: FormKind, item: Any) => void; onCancel: () => void; onDelete?: () => void
++}) {
++  const [k, setK] = useState<FormKind>(kind)
++  const [error, setError] = useState("")
++  const [confirmDelete, setConfirmDelete] = useState(false)
++  const [f, setF] = useState<Record<string, string | boolean>>(() => ({
++    name: str(initial?.name), weight: str(initial?.weight), desc: str(initial?.desc ?? initial?.notes),
++    quantity: str(initial?.quantity ?? 1),
++    dmg1: str(initial?.dmg1 ?? "1d6"), dmg2: str(initial?.dmg2), dmgType: str(initial?.dmgType || "Cortante"), modifier: str(initial?.modifier || "str"),
++    weaponType: str(initial?.type === "ranged" ? "ranged" : "melee"), proficient: initial?.proficient !== false, bonusWeapon: str(initial?.bonusWeapon ?? 0),
++    properties: Array.isArray(initial?.properties) ? initial!.properties.join(", ") : str(initial?.properties),
++    ac: str(initial?.ac ?? (kind === "shield" ? 2 : 11)), armorType: str(initial?.type && ["LA", "MA", "HA"].includes(initial.type) ? initial.type : "LA"), bonusAc: str(initial?.bonusAc ?? 0),
++    stealth: initial?.stealth === true, strength: str(initial?.strength),
++  }))
++  const set = (key: string, v: string | boolean) => setF((p) => ({ ...p, [key]: v }))
++  const text = (key: string) => String(f[key] ?? "")
++  const input = (key: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
++    <input className={FIELD} value={text(key)} onChange={(e) => set(key, e.target.value)} {...props} />
++  )
++
++  const submit = () => {
++    const name = text("name").trim()
++    if (!name) { setError("Informe o nome."); return }
++    const base: Any = { ...(initial || {}), id: initial?.id || newId(), name, weight: toNum(text("weight")), desc: text("desc") }
++    if (k === "weapon") {
++      Object.assign(base, {
++        type: text("weaponType"), dmg1: text("dmg1").trim() || "1", dmg2: text("dmg2").trim(), dmgType: text("dmgType"), modifier: text("modifier"),
++        proficient: f.proficient === true, bonusWeapon: toNum(text("bonusWeapon")),
++        properties: text("properties").split(",").map((p) => p.trim()).filter(Boolean), equipped: initial?.equipped ?? false,
++      })
++    } else if (k === "armor") {
++      Object.assign(base, { type: text("armorType"), ac: toNum(text("ac"), 10), bonusAc: toNum(text("bonusAc")), stealth: f.stealth === true, strength: text("strength"), equipped: initial?.equipped ?? false })
++    } else if (k === "shield") {
++      Object.assign(base, { ac: toNum(text("ac"), 2), bonusAc: toNum(text("bonusAc")), equipped: initial?.equipped ?? false })
++    } else {
++      Object.assign(base, { quantity: Math.max(1, Math.round(toNum(text("quantity"), 1))) })
++    }
++    onSubmit(k, base)
++  }
++
++  return (
++    <div className="space-y-3">
++      {(kind === "armor" || kind === "shield") && !lockKind && (
++        <Field label="Tipo">
++          <select aria-label="Tipo de item" className={FIELD} value={k} onChange={(e) => setK(e.target.value as FormKind)}>
++            <option value="armor">Armadura</option><option value="shield">Escudo</option>
++          </select>
++        </Field>
++      )}
++      <Field label="Nome">{input("name", { "aria-label": "Nome" })}</Field>
++
++      {k === "weapon" && (<>
++        <div className="grid grid-cols-2 gap-2">
++          <Field label="Dano">{input("dmg1", { "aria-label": "Dano" })}</Field>
++          <Field label="Dano versátil">{input("dmg2", { "aria-label": "Dano versátil" })}</Field>
++          <Field label="Tipo de dano">
++            <select className={FIELD} value={text("dmgType")} onChange={(e) => set("dmgType", e.target.value)}>
++              {[...new Set([text("dmgType"), ...DMG_TYPES])].filter(Boolean).map((t) => <option key={t}>{t}</option>)}
++            </select>
++          </Field>
++          <Field label="Atributo">
++            <select aria-label="Atributo" className={FIELD} value={text("modifier")} onChange={(e) => set("modifier", e.target.value)}>
++              {ABILITY_ABVS.map((a) => <option key={a} value={a}>{(ABILITY_NAMES as Record<string, string>)[a]}</option>)}
++            </select>
++          </Field>
++          <Field label="Corpo a corpo / distância">
++            <select className={FIELD} value={text("weaponType")} onChange={(e) => set("weaponType", e.target.value)}>
++              <option value="melee">Corpo a corpo</option><option value="ranged">Distância</option>
++            </select>
++          </Field>
++          <Field label="Bônus mágico">{input("bonusWeapon", { inputMode: "numeric", "aria-label": "Bônus mágico" })}</Field>
++        </div>
++        <label className="flex items-center gap-2 text-sm text-fg"><input type="checkbox" checked={f.proficient === true} onChange={(e) => set("proficient", e.target.checked)} />Proficiente</label>
++        <Field label="Propriedades (separadas por vírgula)">{input("properties")}</Field>
++      </>)}
++
++      {k === "armor" && (
++        <div className="grid grid-cols-2 gap-2">
++          <Field label="CA base">{input("ac", { inputMode: "numeric", "aria-label": "CA base" })}</Field>
++          <Field label="Categoria">
++            <select aria-label="Categoria" className={FIELD} value={text("armorType")} onChange={(e) => set("armorType", e.target.value)}>
++              <option value="LA">Leve (soma Des)</option><option value="MA">Média (Des até +2)</option><option value="HA">Pesada (sem Des)</option>
++            </select>
++          </Field>
++          <Field label="Bônus mágico">{input("bonusAc", { inputMode: "numeric" })}</Field>
++          <Field label="Força mínima">{input("strength")}</Field>
++          <label className="col-span-2 flex items-center gap-2 text-sm text-fg"><input type="checkbox" checked={f.stealth === true} onChange={(e) => set("stealth", e.target.checked)} />Desvantagem em Furtividade</label>
++        </div>
++      )}
++
++      {k === "shield" && (
++        <div className="grid grid-cols-2 gap-2">
++          <Field label="Bônus de CA">{input("ac", { inputMode: "numeric", "aria-label": "Bônus de CA" })}</Field>
++          <Field label="Bônus mágico">{input("bonusAc", { inputMode: "numeric" })}</Field>
++        </div>
++      )}
++
++      {k === "item" && <Field label="Quantidade">{input("quantity", { inputMode: "numeric", "aria-label": "Quantidade" })}</Field>}
++
++      <Field label="Peso (lb)">{input("weight", { inputMode: "decimal" })}</Field>
++      <Field label="Notas"><textarea className={FIELD} rows={2} value={text("desc")} onChange={(e) => set("desc", e.target.value)} /></Field>
++
++      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
++      <div className="flex flex-wrap justify-end gap-2">
++        {onDelete && (confirmDelete
++          ? <Button variant="outline" onClick={onDelete}>Confirmar exclusão</Button>
++          : <Button variant="outline" onClick={() => setConfirmDelete(true)}>Excluir</Button>)}
++        <Button variant="outline" onClick={onCancel}>Cancelar</Button>
++        <Button onClick={submit}>{submitLabel}</Button>
++      </div>
++    </div>
++  )
++}
+diff --git a/app/src/components/characters/sheet/tabs/NotesTab.tsx b/app/src/components/characters/sheet/tabs/NotesTab.tsx
+new file mode 100644
+index 0000000..ac7bdc7
+--- /dev/null
++++ b/app/src/components/characters/sheet/tabs/NotesTab.tsx
+@@ -0,0 +1,17 @@
++import { FIELD } from "../ui"
++import { useSheet } from "../context"
++
++const NOTE_FIELDS: [string, string][] = [["personality", "Personalidade"], ["ideals", "Ideais"], ["bonds", "Vínculos"], ["flaws", "Defeitos"], ["notes", "Notas"]]
++
++export function NotesTab() {
++  const { char, update } = useSheet()
++  return (
++    <div className="space-y-3">
++      {NOTE_FIELDS.map(([key, label]) => (
++        <label key={key} className="block text-sm text-fg">{label}
++          <textarea className={FIELD} rows={3} value={char[key] || ""} onChange={(e) => update({ [key]: e.target.value })} />
++        </label>
++      ))}
++    </div>
++  )
++}
+diff --git a/app/src/components/characters/sheet/tabs/SkillsTab.tsx b/app/src/components/characters/sheet/tabs/SkillsTab.tsx
+new file mode 100644
+index 0000000..3ce4da1
+--- /dev/null
++++ b/app/src/components/characters/sheet/tabs/SkillsTab.tsx
+@@ -0,0 +1,23 @@
++import { SKILLS } from "@/data/characters/constants"
++import { signed } from "../calc"
++import { useRoll } from "../roller"
++import { useSheet } from "../context"
++import { Stat } from "../ui"
++
++export function SkillsTab() {
++  const s = useSheet()
++  const roll = useRoll()
++  return (
++    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
++      {SKILLS.map((sk) => {
++        const computed = s.skillBonus(sk)
++        const field = `skill_${s.skillKey(sk.name)}`
++        const f = s.field(field, computed)
++        const label = `${s.isProf(sk.name) ? "★ " : ""}${s.isExpert(sk.name) ? "(exp) " : ""}${sk.name}`
++        return <Stat key={sk.name} label={label} testId={`skill-${s.skillKey(sk.name)}`} value={signed(Number(f.value))} edited={f.edited}
++          onTap={() => roll.check(sk.name, Number(f.value))}
++          onLongPress={() => s.openEdit({ field, label: sk.name, kind: "skill", computed, skill: sk })} />
++      })}
++    </div>
++  )
++}
+diff --git a/app/src/components/characters/sheet/tabs/SpellsTab.tsx b/app/src/components/characters/sheet/tabs/SpellsTab.tsx
+new file mode 100644
+index 0000000..55c6c3c
+--- /dev/null
++++ b/app/src/components/characters/sheet/tabs/SpellsTab.tsx
+@@ -0,0 +1,29 @@
++import { Button } from "@/components/ui/button"
++import { spellSlots } from "@/data/characters/compendium"
++import { useSheet } from "../context"
++import { Stat } from "../ui"
++
++export function SpellsTab() {
++  const s = useSheet()
++  const { char, update } = s
++  const slots: number[] = spellSlots(char.className, s.level) || []
++  const used = (circle: number) => Number(char.spellSlotsUsed?.[circle]) || 0
++  const setUsed = (circle: number, value: number, total: number) =>
++    update({ spellSlotsUsed: { ...(char.spellSlotsUsed || {}), [circle]: Math.max(0, Math.min(total, value)) } })
++
++  return (
++    <div className="space-y-3">
++      <p className="text-xs text-muted">Toque para gastar um espaço; segure para recuperar um.</p>
++      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
++        {slots.map((total, i) => (
++          <Stat key={i} label={`Círculo ${i + 1}`} testId={`slot-${i + 1}`} value={`${total - used(i + 1)}/${total}`}
++            hint="restantes"
++            onTap={() => setUsed(i + 1, used(i + 1) + 1, total)}
++            onLongPress={() => setUsed(i + 1, used(i + 1) - 1, total)} />
++        ))}
++      </div>
++      {slots.length > 0 && <Button variant="outline" onClick={() => update({ spellSlotsUsed: {} })}>Recuperar todos os espaços</Button>}
++      {slots.length === 0 && <p className="text-sm text-muted">Esta classe ainda não tem espaços de magia neste nível.</p>}
++    </div>
++  )
++}
+diff --git a/app/src/components/characters/sheet/tabs/SummaryTab.tsx b/app/src/components/characters/sheet/tabs/SummaryTab.tsx
+new file mode 100644
+index 0000000..06e6fff
+--- /dev/null
++++ b/app/src/components/characters/sheet/tabs/SummaryTab.tsx
+@@ -0,0 +1,28 @@
++import { CLASS_HIT_DICE } from "@/data/characters/constants"
++import { AbilityGrid } from "../AbilityGrid"
++import { useRoll } from "../roller"
++import { useSheet } from "../context"
++import { Stat } from "../ui"
++import { signed } from "../calc"
++
++export function SummaryTab() {
++  const s = useSheet()
++  const roll = useRoll()
++  const { char } = s
++  const perception = s.skillBonus({ name: "Percepção", abil: "wis" })
++  const hd = (CLASS_HIT_DICE as Record<string, number>)[char.className] || 8
++  return (
++    <div className="space-y-4">
++      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
++        <Stat label="Antecedente" value={typeof char.background === "string" ? char.background : char.background?.name || "Nenhum"} />
++        <Stat label="Alinhamento" value={char.alignment || "Neutro"} />
++        <Stat label="Jogador" value={char.playerName || "Não informado"} />
++        <Stat label="Idiomas" value={(char.languages || []).join(", ") || "Nenhum"} />
++        <Stat label="Dado de vida" value={`${s.level}d${hd}`} />
++        <Stat label="Bônus de proficiência" value={signed(s.prof)} />
++        <Stat label="Percepção passiva" value={10 + perception} onTap={() => roll.check("Percepção", perception)} />
++      </div>
++      <AbilityGrid />
++    </div>
++  )
++}
+diff --git a/app/src/components/characters/sheet/ui.tsx b/app/src/components/characters/sheet/ui.tsx
+new file mode 100644
+index 0000000..506c3ea
+--- /dev/null
++++ b/app/src/components/characters/sheet/ui.tsx
+@@ -0,0 +1,63 @@
++import { useRef, type ReactNode } from "react"
++import { Button } from "@/components/ui/button"
++
++export const FIELD = "w-full border border-white/10 rounded px-2 py-2 bg-card text-fg"
++const LONG_PRESS_MS = 450
++
++/** Toque curto vs. segurar. Sair do elemento ou o navegador cancelar (rolagem de tela) NÃO conta como toque. */
++export function Pressable({ children, onTap, onLongPress, className }: { children: ReactNode; onTap?: () => void; onLongPress?: () => void; className?: string }) {
++  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
++  const longFired = useRef(false)
++  const clear = () => { if (timer.current) { clearTimeout(timer.current); timer.current = null } }
++  const begin = () => {
++    longFired.current = false
++    clear()
++    timer.current = setTimeout(() => { timer.current = null; longFired.current = true; onLongPress?.() }, LONG_PRESS_MS)
++  }
++  const end = () => { const pending = timer.current !== null; clear(); if (pending && !longFired.current) onTap?.() }
++  return (
++    <div className={className} onPointerDown={begin} onPointerUp={end} onPointerLeave={clear} onPointerCancel={clear} onContextMenu={(e) => e.preventDefault()}>
++      {children}
++    </div>
++  )
++}
++
++/** Valor exibível/editável. "edited" (cor de destaque) só quando o valor difere do calculado. */
++export function Stat({ label, value, onTap, onLongPress, edited, hint, testId }: { label: string; value: ReactNode; onTap?: () => void; onLongPress?: () => void; edited?: boolean; hint?: string; testId?: string }) {
++  return (
++    <Pressable onTap={onTap} onLongPress={onLongPress} className="min-w-0 p-3 border border-white/10 rounded-lg bg-white/5 text-center flex flex-col items-center gap-1 cursor-pointer select-none">
++      <div className="max-w-full break-words text-xs text-muted">{label}</div>
++      <div data-testid={testId} data-edited={edited ? "true" : "false"} className={`font-mono font-bold ${edited ? "text-accent" : "text-fg"}`}>{value}</div>
++      {hint && <div className="text-[10px] text-muted">{hint}</div>}
++    </Pressable>
++  )
++}
++
++/** Janela modal que nunca passa da tela (rola por dentro). */
++export function Modal({ title, onClose, children, footer, wide = false }: { title?: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
++  return (
++    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm" onClick={onClose}>
++      <div role="dialog" aria-label={title} className={`flex max-h-[90dvh] w-full ${wide ? "max-w-2xl" : "max-w-md"} flex-col rounded-xl border border-white/10 bg-card`} onClick={(e) => e.stopPropagation()}>
++        {title && <h2 className="px-5 pt-5 text-lg font-bold text-fg">{title}</h2>}
++        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-5 py-4">{children}</div>
++        {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-white/10 px-5 py-3">{footer}</div>}
++      </div>
++    </div>
++  )
++}
++
++export function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
++  return (
++    <section className="space-y-2">
++      <div className="flex items-center justify-between gap-2">
++        <h2 className="text-sm font-semibold text-fg">{title}</h2>
++        {action}
++      </div>
++      {children}
++    </section>
++  )
++}
++
++export function AddButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
++  return <Button size="sm" variant="outline" onClick={onClick}>{children}</Button>
++}
+diff --git a/app/src/data/characters/catalog.ts b/app/src/data/characters/catalog.ts
+new file mode 100644
+index 0000000..cad9529
+--- /dev/null
++++ b/app/src/data/characters/catalog.ts
+@@ -0,0 +1,54 @@
++import { loadItems } from "@/data/characters/compendium"
++import { DMG_TYPE_PT, WEAPON_PROP_PT, newId } from "@/components/characters/sheet/calc"
++import { stripMarkup } from "@/utils/format"
++
++type Any = Record<string, any>
++export type CatalogKind = "weapon" | "armor" | "item"
++
++let cache: Promise<Any[]> | null = null
++export const loadCatalog = (): Promise<Any[]> => (cache ??= loadItems().catch((e) => { cache = null; throw e }))
++
++const baseType = (it: Any) => String(it.type || "").split("|")[0]
++export const isWeapon = (it: Any) => !!it.dmg1 || it.weapon === true || ["M", "R"].includes(baseType(it)) && !!it.weaponCategory
++export const isShield = (it: Any) => baseType(it) === "S"
++export const isArmor = (it: Any) => ["LA", "MA", "HA"].includes(baseType(it))
++
++export function filterCatalog(all: Any[], kind: CatalogKind): Any[] {
++  if (kind === "weapon") return all.filter(isWeapon)
++  if (kind === "armor") return all.filter((i) => isArmor(i) || isShield(i))
++  return all.filter((i) => !isWeapon(i) && !isArmor(i) && !isShield(i))
++}
++
++const asNumber = (v: unknown) => Number(String(v ?? "").replace("+", "")) || 0
++const shortText = (it: Any) => stripMarkup(it.entries ?? it.additionalEntries ?? "").slice(0, 600)
++
++export function toWeapon(it: Any): Any {
++  const codes: string[] = (Array.isArray(it.property) ? it.property : []).map((p: unknown) => String(typeof p === "string" ? p : (p as Any)?.uid || "").split("|")[0]).filter(Boolean)
++  const ranged = baseType(it) === "R"
++  return {
++    id: newId(), name: it.name, source: it.source || "", type: ranged ? "ranged" : "melee",
++    dmg1: stripMarkup(it.dmg1) || "1", dmg2: it.dmg2 ? stripMarkup(it.dmg2) : "", dmgType: DMG_TYPE_PT[it.dmgType] || it.dmgType || "",
++    propertyCodes: codes, properties: codes.map((c) => WEAPON_PROP_PT[c] || c),
++    modifier: ranged ? "dex" : "str", proficient: true, bonusWeapon: asNumber(it.bonusWeapon),
++    weight: Number(it.weight) || 0, value: Number(it.value) || 0, rarity: it.rarity && it.rarity !== "none" ? it.rarity : "", desc: shortText(it), equipped: false,
++  }
++}
++
++export function toArmor(it: Any): Any {
++  return {
++    id: newId(), name: it.name, source: it.source || "", ac: Number(it.ac) || 10, type: baseType(it) || "LA",
++    bonusAc: asNumber(it.bonusAc), stealth: it.stealth === true, strength: it.strength ? String(it.strength) : "",
++    weight: Number(it.weight) || 0, value: Number(it.value) || 0, rarity: it.rarity && it.rarity !== "none" ? it.rarity : "", desc: shortText(it), equipped: false,
++  }
++}
++
++export function toShield(it: Any): Any {
++  return {
++    id: newId(), name: it.name, source: it.source || "", ac: Number(it.ac) || 2, bonusAc: asNumber(it.bonusAc),
++    weight: Number(it.weight) || 0, value: Number(it.value) || 0, rarity: it.rarity && it.rarity !== "none" ? it.rarity : "", desc: shortText(it), equipped: false,
++  }
++}
++
++export function toGear(it: Any): Any {
++  return { id: newId(), name: it.name, source: it.source || "", quantity: 1, weight: Number(it.weight) || 0, value: Number(it.value) || 0, rarity: it.rarity && it.rarity !== "none" ? it.rarity : "", desc: shortText(it) }
++}
+diff --git a/app/src/data/characters/characters-store.ts b/app/src/data/characters/characters-store.ts
+deleted file mode 100644
+index 8774a06..0000000
+--- a/app/src/data/characters/characters-store.ts
++++ /dev/null
+@@ -1,135 +0,0 @@
+-import type { Character } from '@/types'
+-
+-const STORAGE_KEY = 'projeto-dnd_characters'
+-
+-export const CharactersStore = {
+-  /** Retorna todos os personagens armazenados. */
+-  getAll(): Character[] {
+-    try {
+-      const raw = localStorage.getItem(STORAGE_KEY)
+-      return raw ? (JSON.parse(raw) as Character[]) : []
+-    } catch (e) {
+-      console.error('Erro ao ler personagens:', e)
+-      return []
+-    }
+-  },
+-
+-  /** Busca um personagem pelo ID. */
+-  getById(id: string): Character | null {
+-    return this.getAll().find((c) => c.id === id) || null
+-  },
+-
+-  /** Salva ou atualiza um personagem. */
+-  save(character: Partial<Character> & { name: string }): Character {
+-    const all = this.getAll()
+-    const now = Date.now()
+-
+-    const base: Omit<Character, 'name'> & { name?: string } = {
+-      id: crypto.randomUUID?.() ?? `char_${now}_${Math.random().toString(36).slice(2, 11)}`,
+-      playerName: '',
+-      alignment: '',
+-      race: null,
+-      raceSource: null,
+-      className: '',
+-      classSource: null,
+-      subclass: null,
+-      subclassSource: null,
+-      background: null,
+-      backgroundSource: null,
+-      level: 1,
+-      scores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+-      rawScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+-      hp: { max: 0, current: 0, temp: 0 },
+-      spellSlotsUsed: {},
+-      extraChoices: {},
+-      speed: 30,
+-      proficiencies: [],
+-      skillExpertise: [],
+-      languages: [],
+-      inventory: [],
+-      manualEdits: {},
+-      createdAt: now,
+-      updatedAt: now,
+-      ...character,
+-    }
+-
+-    const next: Character = {
+-      ...base,
+-      name: (base.name || character.name || '').trim(),
+-      updatedAt: now,
+-      createdAt: character.createdAt ?? now,
+-      id: character.id ?? base.id,
+-    }
+-
+-    const ix = all.findIndex((c) => c.id === next.id)
+-    if (ix >= 0) {
+-      all[ix] = next
+-    } else {
+-      all.push(next)
+-    }
+-
+-    this._write(all)
+-    return next
+-  },
+-
+-  /** Remove um personagem pelo ID. */
+-  remove(id: string): boolean {
+-    const all = this.getAll()
+-    const filtered = all.filter((c) => c.id !== id)
+-    if (filtered.length === all.length) return false
+-    this._write(filtered)
+-    return true
+-  },
+-
+-  /** Limpa todos os personagens. */
+-  clearAll(): void {
+-    localStorage.removeItem(STORAGE_KEY)
+-  },
+-
+-  /** Exporta todos os personagens como JSON. */
+-  export(): string {
+-    return JSON.stringify(this.getAll(), null, 2)
+-  },
+-
+-  /** Importa personagens de uma string JSON. */
+-  import(json: string): Character[] {
+-    const parsed = JSON.parse(json) as Character[]
+-    const all = this.getAll()
+-    const now = Date.now()
+-    const imported: Character[] = parsed.map((c) => ({
+-      ...c,
+-      id: crypto.randomUUID?.() ?? `char_${now}_${Math.random().toString(36).slice(2, 11)}`,
+-      createdAt: c.createdAt ?? now,
+-      updatedAt: now,
+-    }))
+-    this._write([...all, ...imported])
+-    return imported
+-  },
+-
+-  /** Calcula o modificador de atributo. */
+-  modifier(score: number): number {
+-    return Math.floor((score - 10) / 2)
+-  },
+-
+-  /** Calcula o bônus de proficiência baseado no nível. */
+-  proficiencyBonus(level: number): number {
+-    return Math.ceil((level + 7) / 4)
+-  },
+-
+-  /** Calcula pontos de vida com base em dado de vida e constituição. */
+-  hpFromHitDie(hitDie: number, level: number, conModifier: number, fixedHp?: number): { max: number; formula: string } {
+-    if (fixedHp != null) return { max: fixedHp, formula: `${fixedHp} fixo` }
+-    const avg = Math.floor(hitDie / 2) + 1
+-    const perLevel = avg + conModifier
+-    const max = hitDie + perLevel * (level - 1)
+-    return { max, formula: `1d${hitDie} + ${perLevel} × ${level - 1} níveis` }
+-  },
+-
+-  _write(all: Character[]) {
+-    try {
+-      localStorage.setItem(STORAGE_KEY, JSON.stringify(all))
+-    } catch (e) {
+-      console.error('Erro ao salvar personagens:', e)
+-    }
+-  },
+-}
+diff --git a/app/src/data/characters/compendium.ts b/app/src/data/characters/compendium.ts
+index 3351fe6..65431b9 100644
+--- a/app/src/data/characters/compendium.ts
++++ b/app/src/data/characters/compendium.ts
+@@ -132,22 +132,99 @@ export function entryText(e: any): string {
+   return e.name ? `${clean(e.name)}: ${body}` : body
+ }
+ 
+-/** Separa as opções de bônus de atributo em fixos e escolhas. */
+-export function abilityOptions(source: Any | null | undefined) {
+-  const block: Any = source?.ability?.[0] ? source.ability : []
++/**
++ * Os dados traduzidos trazem as abreviações de atributo escritas como palavras dentro de listas
++ * ("con" virou "golpe", "int" "interno", "wis" "sabia", "cha" "você"). Normaliza tudo para str/dex/con/int/wis/cha.
++ */
++const ABILITY_ALIASES: Record<string, string> = {
++  golpe: "con", interno: "int", sabia: "wis", "você": "cha", voce: "cha",
++  strength: "str", dexterity: "dex", constitution: "con", intelligence: "int", wisdom: "wis", charisma: "cha",
++  "força": "str", forca: "str", destreza: "dex", "constituição": "con", constituicao: "con",
++  "inteligência": "int", inteligencia: "int", sabedoria: "wis", carisma: "cha",
++}
++
++export function normalizeAbilityKey(key: unknown): string {
++  const raw = String(key ?? "").trim().toLowerCase()
++  const mapped = ABILITY_ALIASES[raw] ?? raw
++  return (ABILITY_ABVS as readonly string[]).includes(mapped) ? mapped : ""
++}
++
++const normalizeList = (list: unknown): string[] =>
++  [...new Set((Array.isArray(list) ? list : []).map(normalizeAbilityKey).filter(Boolean))]
++
++export interface AbilityPick { from: string[]; amount: number }
++export interface AbilityOptions {
++  fixed: Record<string, number>
++  picks: AbilityPick[]
++  /** Alternativas excludentes (ex.: antecedente 2024 "+2/+1" ou "+1/+1/+1"). Vazio = sem escolha de modo. */
++  modes: string[]
++  mode: number
++  /** Escolha livre ("Customizando a origem"): raças com lineage e sem bônus próprio. */
++  free: boolean
++}
++
++const shortAbility = (a: string) => ({ str: "For", dex: "Des", con: "Con", int: "Int", wis: "Sab", cha: "Car" } as Record<string, string>)[a] || a
++
++function blockParts(block: Any): { fixed: Record<string, number>; picks: AbilityPick[] } {
+   const fixed: Record<string, number> = {}
+-  const picks: { from: string[]; amount: number }[] = []
+-  // Raças com sub-raça têm um bloco de cada; antecedentes 2024 têm blocos alternativos (usa o primeiro).
+-  const blocks = source?.raceName ? block : block.slice(0, 1)
+-  for (const b of blocks as Any[]) {
+-    for (const a of ABILITY_ABVS) if (b[a]) fixed[a] = (fixed[a] || 0) + b[a]
+-    const c = b.choose
+-    if (c?.weighted) for (const w of c.weighted.weights) picks.push({ from: c.weighted.from, amount: w })
+-    else if (c?.from) for (let i = 0; i < (c.count || 1); i++) picks.push({ from: c.from, amount: c.amount || 1 })
++  const picks: AbilityPick[] = []
++  for (const a of ABILITY_ABVS) if (typeof block?.[a] === "number" && block[a] !== 0) fixed[a] = block[a]
++  const choose = block?.choose
++  if (choose?.weighted) {
++    const from = normalizeList(choose.weighted.from)
++    for (const w of Array.isArray(choose.weighted.weights) ? choose.weighted.weights : []) picks.push({ from: from.length ? from : [...ABILITY_ABVS], amount: Number(w) || 1 })
++  } else if (choose?.from) {
++    const from = normalizeList(choose.from)
++    for (let i = 0; i < (Number(choose.count) || 1); i++) picks.push({ from: from.length ? from : [...ABILITY_ABVS], amount: Number(choose.amount) || 1 })
+   }
+   return { fixed, picks }
+ }
+ 
++function describeBlock(block: Any): string {
++  const { fixed, picks } = blockParts(block)
++  const parts = Object.entries(fixed).map(([a, n]) => `${shortAbility(a)} ${n > 0 ? "+" : ""}${n}`)
++  if (picks.length) parts.push(picks.map((p) => `+${p.amount}`).join(" / ") + " à escolha")
++  return parts.join(", ") || "Sem bônus"
++}
++
++/**
++ * Bônus de atributo de uma raça/antecedente, já separado em fixos e escolhas.
++ * - raça + sub-raça mesclada (tem raceName): os blocos SOMAM;
++ * - vários blocos numa mesma origem: são ALTERNATIVAS (parâmetro mode escolhe);
++ * - sem "ability" mas com "lineage": escolha livre +2/+1 ou +1/+1/+1.
++ */
++export function abilityOptions(source: Any | null | undefined, mode = 0): AbilityOptions {
++  const blocks: Any[] = (Array.isArray(source?.ability) ? source.ability : []).filter((b: unknown) => b && typeof b === "object")
++  const empty: AbilityOptions = { fixed: {}, picks: [], modes: [], mode: 0, free: false }
++  if (!source) return empty
++
++  if (blocks.length === 0) {
++    if (!source.lineage) return empty
++    const all = [...ABILITY_ABVS] as string[]
++    const m = mode === 1 ? 1 : 0
++    return {
++      fixed: {},
++      picks: m === 0 ? [{ from: all, amount: 2 }, { from: all, amount: 1 }] : [1, 2, 3].map(() => ({ from: all, amount: 1 })),
++      modes: ["+2 / +1 (dois atributos)", "+1 / +1 / +1 (três atributos)"],
++      mode: m,
++      free: true,
++    }
++  }
++
++  const additive = Boolean(source.raceName)
++  const alternatives = !additive && blocks.length > 1
++  const m = alternatives ? Math.min(Math.max(0, mode), blocks.length - 1) : 0
++  const used = alternatives ? [blocks[m]] : blocks
++  const fixed: Record<string, number> = {}
++  const picks: AbilityPick[] = []
++  for (const block of used) {
++    const part = blockParts(block)
++    for (const [a, n] of Object.entries(part.fixed)) fixed[a] = (fixed[a] || 0) + n
++    picks.push(...part.picks)
++  }
++  return { fixed, picks, modes: alternatives ? blocks.map(describeBlock) : [], mode: m, free: false }
++}
++
+ export function raceSpeed(race: Any | null | undefined): number {
+   const s = race?.speed
+   return typeof s === "number" ? s : s?.walk || 30
+@@ -173,15 +250,45 @@ export function hitPoints(className: string, level: number, con: number): number
+   return Math.max(level, hd + mod + (level - 1) * (hd / 2 + 1 + mod))
+ }
+ 
+-export function totalScore(char: Any, abv: string): number {
++/** Valor base do atributo (sem edição manual): pontos + bônus de raça/antecedente. */
++export function computedScore(char: Any, abv: string): number {
+   return (char.scores?.[abv] || 10) + (char.rawScores?.[abv] || 0)
+ }
+ 
++/** Valor efetivo do atributo: se o usuário editou (numérico), vale a edição; senão o calculado. */
++export function totalScore(char: Any, abv: string): number {
++  const manual = char.manualEdits?.[`attr_${abv}`]
++  if (manual !== undefined && manual !== null && manual !== "") {
++    const n = Number(String(manual).trim().replace(",", ".").replace(/^\+/, ""))
++    if (Number.isFinite(n)) return n
++  }
++  return computedScore(char, abv)
++}
++
++const bonusNum = (v: unknown) => Number(String(v ?? 0).replace("+", "")) || 0
++
++/** CA a partir da armadura e do escudo EQUIPADOS (listas armors/shields); sem armadura: 10 + Des. */
+ export function armorClass(char: Any): number {
+   const dex = calcMod(totalScore(char, "dex"))
+-  const type = String(char.armor?.type || "").split("|")[0]
+-  const bonus = type === "HA" ? 0 : type === "MA" ? Math.min(2, dex) : dex
+-  return (char.armor?.ac || 10) + bonus + (char.shield?.ac || 0)
++  const armor = (char.armors || []).find((a: Any) => a?.equipped)
++  const shield = (char.shields || []).find((s: Any) => s?.equipped)
++  let ac: number
++  if (armor) {
++    const type = String(armor.type || "").split("|")[0]
++    const dexBonus = type === "HA" ? 0 : type === "MA" ? Math.min(2, dex) : dex
++    ac = (Number(armor.ac) || 10) + bonusNum(armor.bonusAc) + dexBonus
++  } else {
++    ac = 10 + dex
++  }
++  if (shield) ac += (Number(shield.ac) || 2) + bonusNum(shield.bonusAc)
++  return ac
++}
++
++/** PV máximo: valor definido pelo usuário (hp.maxOverride) ou o calculado pela classe/nível/Con. */
++export function maxHp(char: Any): number {
++  const override = Number(char.hp?.maxOverride)
++  if (Number.isFinite(override) && override > 0) return override
++  return hitPoints(char.className, char.level || 1, totalScore(char, "con"))
+ }
+ 
+ const FULL_SLOTS = [
+diff --git a/app/src/data/characters/store.ts b/app/src/data/characters/store.ts
+index c0a185b..4dc1ad7 100755
+--- a/app/src/data/characters/store.ts
++++ b/app/src/data/characters/store.ts
+@@ -1,61 +1,152 @@
+-const STORAGE_KEY = "5etools_characters";
++/**
++ * Store ÚNICO de personagens (localStorage).
++ * Antes existiam dois stores com chaves diferentes ("5etools_characters" e "projeto-dnd_characters"):
++ * a criação/ficha gravava numa e a lista lia da outra, por isso "as fichas não salvavam".
++ */
++type Char = Record<string, any>
++
++const KEY = "5etools_characters"
++const LEGACY_KEY = "projeto-dnd_characters"
++const MIGRATED_KEY = "5etools_characters_migrated_v2"
++export const SAVE_ERROR_EVENT = "characters:save-error"
++
++const genId = () => `char_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`
++const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v)
++const arr = (v: unknown): any[] => (Array.isArray(v) ? v : [])
++const numOr = (v: unknown, d: number) => (typeof v === "number" && isFinite(v) ? v : Number(v) || d)
++
++/** Garante todos os campos (fichas antigas ou de outro modelo continuam abrindo). Não muta a entrada. */
++export function normalizeCharacter(raw: Char): Char {
++  const c: Char = { ...raw }
++  c.id = typeof c.id === "string" && /^[a-zA-Z0-9_-]+$/.test(c.id) ? c.id : genId()
++  c.name = typeof c.name === "string" ? c.name : String(c.name ?? "")
++  c.level = Math.min(20, Math.max(1, Math.round(numOr(c.level, 1))))
++  c.scores = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10, ...(isObj(c.scores) ? c.scores : {}) }
++  c.rawScores = { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0, ...(isObj(c.rawScores) ? c.rawScores : {}) }
++  c.hp = { max: 0, current: 0, temp: 0, ...(isObj(c.hp) ? c.hp : {}) }
++  for (const k of ["weapons", "armors", "shields", "spells", "features", "proficiencies", "skillExpertise", "languages", "sheetOrder"]) c[k] = arr(c[k])
++  c.manualEdits = isObj(c.manualEdits) ? c.manualEdits : {}
++  c.uses = isObj(c.uses) ? c.uses : {}
++  c.spellSlotsUsed = isObj(c.spellSlotsUsed) ? c.spellSlotsUsed : {}
++  c.extraChoices = isObj(c.extraChoices) ? c.extraChoices : {}
++  c.currency = { pp: 0, gp: 0, ep: 0, sp: 0, cp: 0, ...(isObj(c.currency) ? c.currency : {}) }
++
++  // itens: aceita strings, objetos ou o "inventory" do modelo antigo
++  let items = arr(c.items)
++  if (items.length === 0 && Array.isArray(c.inventory)) items = c.inventory
++  c.items = items
++    .map((it) => (typeof it === "string" ? { name: it, quantity: 1 } : isObj(it) ? it : null))
++    .filter((it): it is Char => !!it && typeof it.name === "string" && it.name.length > 0)
++  if (typeof c.inventory === "string" && !c.inventoryNotes) c.inventoryNotes = c.inventory
++
++  // armadura/escudo únicos do modelo antigo viram itens equipados das listas novas
++  if (isObj(c.armor) && c.armors.length === 0) c.armors = [{ name: c.armor.name || "Armadura", ac: Number(c.armor.ac) || 10, type: c.armor.type || "", equipped: true }]
++  if (isObj(c.shield) && c.shields.length === 0) c.shields = [{ name: c.shield.name || "Escudo", ac: Number(c.shield.ac) || 2, equipped: true }]
++  c.armor = null
++  c.shield = null
++
++  // datas: mantém os dois pares de nomes
++  const created = numOr(c.created ?? c.createdAt, Date.now())
++  const updated = numOr(c.updated ?? c.updatedAt, created)
++  c.created = c.createdAt = created
++  c.updated = c.updatedAt = updated
++  return c
++}
++
++function readList(key: string): Char[] {
++  try {
++    const raw = localStorage.getItem(key)
++    const parsed = raw ? JSON.parse(raw) : []
++    return Array.isArray(parsed) ? parsed.filter(isObj) : []
++  } catch (e) {
++    console.error(`Erro ao ler fichas (${key}):`, e)
++    return []
++  }
++}
++
++function write(all: Char[]): boolean {
++  try {
++    localStorage.setItem(KEY, JSON.stringify(all))
++    return true
++  } catch (e) {
++    const message = e instanceof Error ? e.message : String(e)
++    console.error("Erro ao salvar fichas:", e)
++    CharactersStore.lastError = message
++    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SAVE_ERROR_EVENT, { detail: message }))
++    return false
++  }
++}
++
++/** Traz para a chave única as fichas gravadas pela lista antiga (uma vez; não apaga a chave antiga). */
++function migrateLegacy() {
++  try {
++    if (localStorage.getItem(MIGRATED_KEY)) return
++    const legacy = readList(LEGACY_KEY)
++    if (legacy.length) {
++      const current = readList(KEY)
++      const ids = new Set(current.map((c) => c.id))
++      const extra = legacy.filter((c) => !ids.has(c.id))
++      if (extra.length) write([...current, ...extra])
++    }
++    localStorage.setItem(MIGRATED_KEY, "1")
++  } catch (e) {
++    console.error("Migração de fichas falhou:", e)
++  }
++}
+ 
+ export const CharactersStore = {
+-	getAll(): Record<string, any>[] {
+-		try {
+-			const raw = localStorage.getItem(STORAGE_KEY);
+-			return raw ? JSON.parse(raw) : [];
+-		} catch (e) {
+-			console.error("Erro ao ler fichas:", e);
+-			return [];
+-		}
+-	},
+-
+-	getById(id: string): Record<string, any> | null {
+-		return this.getAll().find((c: Record<string, any>) => c.id === id) || null;
+-	},
+-
+-	save(character: Record<string, any>): Record<string, any> {
+-		const all = this.getAll();
+-		if (character.id != null) {
+-			const clean = String(character.id).replace(/[^a-zA-Z0-9_-]/g, "");
+-			if (clean !== String(character.id)) {
+-				character.id = this._genId();
+-			}
+-		}
+-		if (character.id) {
+-			const ix = all.findIndex((c: Record<string, any>) => c.id === character.id);
+-			if (ix >= 0) {
+-				character.updated = Date.now();
+-				all[ix] = character;
+-			} else {
+-				character.id = this._genId();
+-				character.updated = Date.now();
+-				all.push(character);
+-			}
+-		} else {
+-			character.id = this._genId();
+-			character.updated = Date.now();
+-			all.push(character);
+-		}
+-		this._write(all);
+-		return character;
+-	},
+-
+-	remove(id: string) {
+-		const all = this.getAll().filter((c: Record<string, any>) => c.id !== id);
+-		this._write(all);
+-	},
+-
+-	_genId(): string {
+-		return `char_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+-	},
+-
+-	_write(all: Record<string, any>[]) {
+-		try {
+-			localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+-		} catch (e) {
+-			console.error("Erro ao salvar fichas:", e);
+-		}
+-	},
+-};
++  lastError: "" as string,
++
++  getAll(): Char[] {
++    migrateLegacy()
++    return readList(KEY).map(normalizeCharacter)
++  },
++
++  getById(id: string): Char | null {
++    return CharactersStore.getAll().find((c) => c.id === id) || null
++  },
++
++  /** Grava (cria ou atualiza pelo id). Devolve a ficha normalizada; em falha de gravação, dispara SAVE_ERROR_EVENT. */
++  save(character: Char): Char {
++    const all = CharactersStore.getAll()
++    const now = Date.now()
++    const next = normalizeCharacter({ ...character, updated: now, updatedAt: now })
++    const ix = all.findIndex((c) => c.id === next.id)
++    if (ix >= 0) all[ix] = next
++    else all.push(next)
++    CharactersStore.lastError = ""
++    write(all)
++    return next
++  },
++
++  remove(id: string): boolean {
++    const all = CharactersStore.getAll()
++    const rest = all.filter((c) => c.id !== id)
++    if (rest.length === all.length) return false
++    return write(rest)
++  },
++
++  clearAll(): void {
++    try { localStorage.removeItem(KEY) } catch { /* ignora */ }
++  },
++
++  export(): string {
++    return JSON.stringify(CharactersStore.getAll(), null, 2)
++  },
++
++  /** Importa um JSON (lista de fichas), mesclando por id. Devolve as fichas importadas. */
++  import(json: string): Char[] {
++    const parsed = JSON.parse(json)
++    const list = (Array.isArray(parsed) ? parsed : [parsed]).filter(isObj)
++    if (!list.length) throw new Error("O arquivo não contém fichas.")
++    const all = CharactersStore.getAll()
++    const imported = list.map((c) => normalizeCharacter(c))
++    for (const c of imported) {
++      const ix = all.findIndex((x) => x.id === c.id)
++      if (ix >= 0) all[ix] = c
++      else all.push(c)
++    }
++    if (!write(all)) throw new Error(CharactersStore.lastError || "Não foi possível gravar.")
++    return imported
++  },
++}
+diff --git a/app/src/index.css b/app/src/index.css
+index a3fdde4..e080b3c 100644
+--- a/app/src/index.css
++++ b/app/src/index.css
+@@ -285,3 +285,9 @@
+ .slot-level { font-size: 0.7rem; text-transform: uppercase; color: var(--muted); margin-bottom: 0.25rem; }
+ .slot-value { font-size: 1.1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+ .sheet-notes { white-space: pre-wrap; font-size: 0.9rem; line-height: 1.6; }
++
++
++/* Tela fixa na largura: nada pode ser arrastado para o lado; o conteúdo se reorganiza para caber. */
++html, body, #root { max-width: 100%; overflow-x: hidden; overscroll-behavior-x: none; }
++.sheet-root { touch-action: pan-y; }
++.sheet-root .overflow-x-auto { touch-action: pan-x pan-y; }
+diff --git a/app/src/utils/dice.ts b/app/src/utils/dice.ts
+new file mode 100644
+index 0000000..427599a
+--- /dev/null
++++ b/app/src/utils/dice.ts
+@@ -0,0 +1,65 @@
++import { stripMarkup } from "@/utils/format"
++
++export type RollMode = "normal" | "advantage" | "disadvantage"
++
++export interface D20Roll {
++  rolls: number[]
++  natural: number
++  mode: RollMode
++  bonus: number
++  total: number
++  crit: boolean
++  fumble: boolean
++}
++
++export interface DamageRoll {
++  formula: string
++  dice: number[][]
++  flat: number
++  total: number
++  crit: boolean
++}
++
++type Rng = () => number
++const d = (sides: number, rng: Rng) => Math.floor(rng() * sides) + 1
++
++/** d20 com bônus. Vantagem/desvantagem rolam dois dados e usam o maior/menor. 20 natural = crítico, 1 natural = falha crítica. */
++export function rollD20(bonus: number, mode: RollMode = "normal", rng: Rng = Math.random): D20Roll {
++  const rolls = mode === "normal" ? [d(20, rng)] : [d(20, rng), d(20, rng)]
++  const natural = mode === "advantage" ? Math.max(...rolls) : mode === "disadvantage" ? Math.min(...rolls) : rolls[0]
++  const b = Number.isFinite(bonus) ? bonus : 0
++  return { rolls, natural, mode, bonus: b, total: natural + b, crit: natural === 20, fumble: natural === 1 }
++}
++
++export interface ParsedDice { groups: { count: number; sides: number }[]; flat: number }
++
++/** Lê "1d8", "2d6+3", "1d4 + 1", "{@dice 1d8}" ou apenas "1". Nunca lança. */
++export function parseDice(formula: unknown): ParsedDice {
++  const text = stripMarkup(formula).toLowerCase().replace(/\s+/g, "")
++  const groups: { count: number; sides: number }[] = []
++  let flat = 0
++  const re = /([+-]?)(\d+)d(\d+)|([+-]?)(\d+)(?!d)/g
++  let m: RegExpExecArray | null
++  while ((m = re.exec(text))) {
++    if (m[2] !== undefined) {
++      const sign = m[1] === "-" ? -1 : 1
++      groups.push({ count: Math.min(100, Number(m[2])) * sign, sides: Math.max(1, Number(m[3])) })
++    } else {
++      flat += (m[4] === "-" ? -1 : 1) * Number(m[5])
++    }
++  }
++  return { groups, flat }
++}
++
++/** Dano: dobra a QUANTIDADE de dados em crítico (o modificador não dobra). */
++export function rollDamage(formula: unknown, extraFlat = 0, crit = false, rng: Rng = Math.random): DamageRoll {
++  const { groups, flat } = parseDice(formula)
++  const dice = groups.map((g) => {
++    const sign = g.count < 0 ? -1 : 1
++    const count = Math.abs(g.count) * (crit ? 2 : 1)
++    return Array.from({ length: count }, () => sign * d(g.sides, rng))
++  })
++  const flatTotal = flat + (Number.isFinite(extraFlat) ? extraFlat : 0)
++  const total = dice.flat().reduce((a, b) => a + b, 0) + flatTotal
++  return { formula: stripMarkup(formula), dice, flat: flatTotal, total: Math.max(0, total), crit }
++}

@@ -285,3 +285,9 @@
 .slot-level { font-size: 0.7rem; text-transform: uppercase; color: var(--muted); margin-bottom: 0.25rem; }
 .slot-value { font-size: 1.1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .sheet-notes { white-space: pre-wrap; font-size: 0.9rem; line-height: 1.6; }
+
+
+/* Tela fixa na largura: nada pode ser arrastado para o lado; o conteúdo se reorganiza para caber. */
+html, body, #root { max-width: 100%; overflow-x: hidden; overscroll-behavior-x: none; }
+.sheet-root { touch-action: pan-y; }
+.sheet-root .overflow-x-auto { touch-action: pan-x pan-y; }

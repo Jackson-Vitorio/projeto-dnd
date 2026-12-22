@@ -132,20 +132,97 @@ export function entryText(e: any): string {
   return e.name ? `${clean(e.name)}: ${body}` : body
 }
 
-/** Separa as opções de bônus de atributo em fixos e escolhas. */
-export function abilityOptions(source: Any | null | undefined) {
-  const block: Any = source?.ability?.[0] ? source.ability : []
+/**
+ * Os dados traduzidos trazem as abreviações de atributo escritas como palavras dentro de listas
+ * ("con" virou "golpe", "int" "interno", "wis" "sabia", "cha" "você"). Normaliza tudo para str/dex/con/int/wis/cha.
+ */
+const ABILITY_ALIASES: Record<string, string> = {
+  golpe: "con", interno: "int", sabia: "wis", "você": "cha", voce: "cha",
+  strength: "str", dexterity: "dex", constitution: "con", intelligence: "int", wisdom: "wis", charisma: "cha",
+  "força": "str", forca: "str", destreza: "dex", "constituição": "con", constituicao: "con",
+  "inteligência": "int", inteligencia: "int", sabedoria: "wis", carisma: "cha",
+}
+
+export function normalizeAbilityKey(key: unknown): string {
+  const raw = String(key ?? "").trim().toLowerCase()
+  const mapped = ABILITY_ALIASES[raw] ?? raw
+  return (ABILITY_ABVS as readonly string[]).includes(mapped) ? mapped : ""
+}
+
+const normalizeList = (list: unknown): string[] =>
+  [...new Set((Array.isArray(list) ? list : []).map(normalizeAbilityKey).filter(Boolean))]
+
+export interface AbilityPick { from: string[]; amount: number }
+export interface AbilityOptions {
+  fixed: Record<string, number>
+  picks: AbilityPick[]
+  /** Alternativas excludentes (ex.: antecedente 2024 "+2/+1" ou "+1/+1/+1"). Vazio = sem escolha de modo. */
+  modes: string[]
+  mode: number
+  /** Escolha livre ("Customizando a origem"): raças com lineage e sem bônus próprio. */
+  free: boolean
+}
+
+const shortAbility = (a: string) => ({ str: "For", dex: "Des", con: "Con", int: "Int", wis: "Sab", cha: "Car" } as Record<string, string>)[a] || a
+
+function blockParts(block: Any): { fixed: Record<string, number>; picks: AbilityPick[] } {
   const fixed: Record<string, number> = {}
-  const picks: { from: string[]; amount: number }[] = []
-  // Raças com sub-raça têm um bloco de cada; antecedentes 2024 têm blocos alternativos (usa o primeiro).
-  const blocks = source?.raceName ? block : block.slice(0, 1)
-  for (const b of blocks as Any[]) {
-    for (const a of ABILITY_ABVS) if (b[a]) fixed[a] = (fixed[a] || 0) + b[a]
-    const c = b.choose
-    if (c?.weighted) for (const w of c.weighted.weights) picks.push({ from: c.weighted.from, amount: w })
-    else if (c?.from) for (let i = 0; i < (c.count || 1); i++) picks.push({ from: c.from, amount: c.amount || 1 })
+  const picks: AbilityPick[] = []
+  for (const a of ABILITY_ABVS) if (typeof block?.[a] === "number" && block[a] !== 0) fixed[a] = block[a]
+  const choose = block?.choose
+  if (choose?.weighted) {
+    const from = normalizeList(choose.weighted.from)
+    for (const w of Array.isArray(choose.weighted.weights) ? choose.weighted.weights : []) picks.push({ from: from.length ? from : [...ABILITY_ABVS], amount: Number(w) || 1 })
+  } else if (choose?.from) {
+    const from = normalizeList(choose.from)
+    for (let i = 0; i < (Number(choose.count) || 1); i++) picks.push({ from: from.length ? from : [...ABILITY_ABVS], amount: Number(choose.amount) || 1 })
   }
   return { fixed, picks }
+}
+
+function describeBlock(block: Any): string {
+  const { fixed, picks } = blockParts(block)
+  const parts = Object.entries(fixed).map(([a, n]) => `${shortAbility(a)} ${n > 0 ? "+" : ""}${n}`)
+  if (picks.length) parts.push(picks.map((p) => `+${p.amount}`).join(" / ") + " à escolha")
+  return parts.join(", ") || "Sem bônus"
+}
+
+/**
+ * Bônus de atributo de uma raça/antecedente, já separado em fixos e escolhas.
+ * - raça + sub-raça mesclada (tem raceName): os blocos SOMAM;
+ * - vários blocos numa mesma origem: são ALTERNATIVAS (parâmetro mode escolhe);
+ * - sem "ability" mas com "lineage": escolha livre +2/+1 ou +1/+1/+1.
+ */
+export function abilityOptions(source: Any | null | undefined, mode = 0): AbilityOptions {
+  const blocks: Any[] = (Array.isArray(source?.ability) ? source.ability : []).filter((b: unknown) => b && typeof b === "object")
+  const empty: AbilityOptions = { fixed: {}, picks: [], modes: [], mode: 0, free: false }
+  if (!source) return empty
+
+  if (blocks.length === 0) {
+    if (!source.lineage) return empty
+    const all = [...ABILITY_ABVS] as string[]
+    const m = mode === 1 ? 1 : 0
+    return {
+      fixed: {},
+      picks: m === 0 ? [{ from: all, amount: 2 }, { from: all, amount: 1 }] : [1, 2, 3].map(() => ({ from: all, amount: 1 })),
+      modes: ["+2 / +1 (dois atributos)", "+1 / +1 / +1 (três atributos)"],
+      mode: m,
+      free: true,
+    }
+  }
+
+  const additive = Boolean(source.raceName)
+  const alternatives = !additive && blocks.length > 1
+  const m = alternatives ? Math.min(Math.max(0, mode), blocks.length - 1) : 0
+  const used = alternatives ? [blocks[m]] : blocks
+  const fixed: Record<string, number> = {}
+  const picks: AbilityPick[] = []
+  for (const block of used) {
+    const part = blockParts(block)
+    for (const [a, n] of Object.entries(part.fixed)) fixed[a] = (fixed[a] || 0) + n
+    picks.push(...part.picks)
+  }
+  return { fixed, picks, modes: alternatives ? blocks.map(describeBlock) : [], mode: m, free: false }
 }
 
 export function raceSpeed(race: Any | null | undefined): number {
@@ -173,15 +250,45 @@ export function hitPoints(className: string, level: number, con: number): number
   return Math.max(level, hd + mod + (level - 1) * (hd / 2 + 1 + mod))
 }
 
-export function totalScore(char: Any, abv: string): number {
+/** Valor base do atributo (sem edição manual): pontos + bônus de raça/antecedente. */
+export function computedScore(char: Any, abv: string): number {
   return (char.scores?.[abv] || 10) + (char.rawScores?.[abv] || 0)
 }
 
+/** Valor efetivo do atributo: se o usuário editou (numérico), vale a edição; senão o calculado. */
+export function totalScore(char: Any, abv: string): number {
+  const manual = char.manualEdits?.[`attr_${abv}`]
+  if (manual !== undefined && manual !== null && manual !== "") {
+    const n = Number(String(manual).trim().replace(",", ".").replace(/^\+/, ""))
+    if (Number.isFinite(n)) return n
+  }
+  return computedScore(char, abv)
+}
+
+const bonusNum = (v: unknown) => Number(String(v ?? 0).replace("+", "")) || 0
+
+/** CA a partir da armadura e do escudo EQUIPADOS (listas armors/shields); sem armadura: 10 + Des. */
 export function armorClass(char: Any): number {
   const dex = calcMod(totalScore(char, "dex"))
-  const type = String(char.armor?.type || "").split("|")[0]
-  const bonus = type === "HA" ? 0 : type === "MA" ? Math.min(2, dex) : dex
-  return (char.armor?.ac || 10) + bonus + (char.shield?.ac || 0)
+  const armor = (char.armors || []).find((a: Any) => a?.equipped)
+  const shield = (char.shields || []).find((s: Any) => s?.equipped)
+  let ac: number
+  if (armor) {
+    const type = String(armor.type || "").split("|")[0]
+    const dexBonus = type === "HA" ? 0 : type === "MA" ? Math.min(2, dex) : dex
+    ac = (Number(armor.ac) || 10) + bonusNum(armor.bonusAc) + dexBonus
+  } else {
+    ac = 10 + dex
+  }
+  if (shield) ac += (Number(shield.ac) || 2) + bonusNum(shield.bonusAc)
+  return ac
+}
+
+/** PV máximo: valor definido pelo usuário (hp.maxOverride) ou o calculado pela classe/nível/Con. */
+export function maxHp(char: Any): number {
+  const override = Number(char.hp?.maxOverride)
+  if (Number.isFinite(override) && override > 0) return override
+  return hitPoints(char.className, char.level || 1, totalScore(char, "con"))
 }
 
 const FULL_SLOTS = [

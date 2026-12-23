@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react"
 import { calcMod, calcProfBonus, CLASS_SAVES, SKILL_KEY_TO_PT } from "@/data/characters/constants"
-import { armorClass, hitPoints, maxHp, totalScore } from "@/data/characters/compendium"
+import { armorClass, hitPoints, hpBonus, maxHp, raceSkills, totalScore } from "@/data/characters/compendium"
 import { resolveField, type Any } from "./calc"
 
 export interface EditSpec {
@@ -48,20 +48,21 @@ export function useSheet(): Sheet {
 
 const PT_TO_KEY: Record<string, string> = Object.fromEntries(Object.entries(SKILL_KEY_TO_PT).map(([k, v]) => [v, k]))
 
-export function buildSheet(char: Any, update: (patch: Any) => void, cls: Any | null, openEdit: (s: EditSpec) => void, openLevel: (to: number) => void): Sheet {
+export function buildSheet(char: Any, update: (patch: Any) => void, cls: Any | null, openEdit: (s: EditSpec) => void, openLevel: (to: number) => void, bgSkills: string[] = []): Sheet {
   const level = char.level || 1
   const prof = calcProfBonus(level)
   const score = (a: string) => totalScore(char, a)
   const mod = (a: string) => Number(calcMod(score(a)))
   const saves: string[] = (CLASS_SAVES as Record<string, string[]>)[char.className] || []
-  const profList: string[] = char.proficiencies || []
+  // Fixas de raça/antecedente entram mesmo em fichas criadas antes.
+  const profList: string[] = [...(char.proficiencies || []), ...raceSkills(char.race), ...bgSkills]
   const expList: string[] = char.skillExpertise || []
   const skillKey = (name: string) => PT_TO_KEY[name] || name
   const inList = (list: string[], name: string) => list.some((p) => SKILL_KEY_TO_PT[p] === name || p === name)
   const isProf = (name: string) => inList(profList, name)
   const isExpert = (name: string) => inList(expList, name)
-  const skillBonusWith = (abil: string, p: boolean, e: boolean) => mod(abil) + (p ? prof : 0) + (e ? prof : 0)
-  const hpMaxComputed = hitPoints(char.className, level, score("con"))
+  const skillBonusWith = (abil: string, p: boolean, e: boolean) => mod(abil) + (p ? prof : char.className === "Bard" && level >= 2 ? Math.floor(prof / 2) : 0) + (e ? prof : 0)
+  const hpMaxComputed = hitPoints(char.className, level, score("con")) + hpBonus(char, level)
   const hpMax = maxHp(char)
   const hp = Math.min(Number(char.hp?.current ?? hpMax), hpMax)
   const ac = armorClass(char)
@@ -73,7 +74,7 @@ export function buildSheet(char: Any, update: (patch: Any) => void, cls: Any | n
     skillBonus: (s) => skillBonusWith(s.abil, isProf(s.name), isExpert(s.name)),
     ac: Number(acField.value) || ac,
     acComputed: ac,
-    init: mod("dex"),
+    init: mod("dex") + (char.className === "Bard" && level >= 2 ? Math.floor(prof / 2) : 0),
     hp, hpMax, hpMaxComputed,
     field: (field, computed) => resolveField(char.manualEdits, field, computed),
     openEdit, openLevel,

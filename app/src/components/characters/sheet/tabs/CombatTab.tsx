@@ -1,6 +1,5 @@
 import { Button } from "@/components/ui/button"
 import { signed } from "../calc"
-import { AbilityGrid } from "../AbilityGrid"
 import { useRoll } from "../roller"
 import { useSheet } from "../context"
 import { Section, Stat } from "../ui"
@@ -42,8 +41,6 @@ export function CombatTab() {
           ? <p className="text-sm text-muted">Nenhuma arma equipada. Equipe armas na aba Equipamento.</p>
           : <div className="space-y-2">{equipped.map((w, i) => <AttackRow key={w.id || `${w.name}-${i}`} w={w} />)}</div>}
       </Section>
-
-      <AbilityGrid />
     </div>
   )
 }

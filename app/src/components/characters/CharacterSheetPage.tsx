@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import { CharactersStore, SAVE_ERROR_EVENT } from "@/data/characters/store"
 import { ensureDefaultUnarmed, isAnyCaster } from "@/data/characters/constants"
-import { loadClasses, useLoad } from "@/data/characters/compendium"
+import { backgroundSkills, loadBackgrounds, loadClasses, useLoad } from "@/data/characters/compendium"
 import { buildSheet, SheetContext, type EditSpec } from "./sheet/context"
 import { EditPopup } from "./sheet/EditPopup"
 import { LevelPopup } from "./sheet/LevelPopup"
@@ -15,8 +15,9 @@ import { FeaturesTab } from "./sheet/tabs/FeaturesTab"
 import { NotesTab } from "./sheet/tabs/NotesTab"
 import { SkillsTab } from "./sheet/tabs/SkillsTab"
 import { SpellsTab } from "./sheet/tabs/SpellsTab"
+import { SummaryTab } from "./sheet/tabs/SummaryTab"
 
-const TABS = ["Combate", "Perícias", "Magias", "Características", "Equipamento", "Notas"] as const
+const TABS = ["Resumo", "Combate", "Perícias", "Magias", "Características", "Equipamento", "Notas"] as const
 type Tab = (typeof TABS)[number]
 
 function RollHistory() {
@@ -38,11 +39,12 @@ export function CharacterSheetPage() {
   const navigate = useNavigate()
   const [char, setChar] = useState<Any | null>(null)
   const charRef = useRef<Any | null>(null)
-  const [tab, setTab] = useState<Tab>("Combate")
+  const [tab, setTab] = useState<Tab>("Resumo")
   const [edit, setEdit] = useState<EditSpec | null>(null)
   const [levelTo, setLevelTo] = useState<number | null>(null)
   const [saveError, setSaveError] = useState("")
   const classes = useLoad(loadClasses)
+  const backgrounds = useLoad(loadBackgrounds)
 
   useEffect(() => {
     const c = id ? CharactersStore.getById(id) : null
@@ -72,9 +74,13 @@ export function CharacterSheetPage() {
     () => (char ? (classes.value || []).find((c: Any) => c.name === char.className && (!char.classSource || c.source === char.classSource)) || null : null),
     [char, classes.value],
   )
+  const bgSkills = useMemo(
+    () => backgroundSkills((backgrounds.value || []).find((b: Any) => b.name === char?.background && (!char?.backgroundSource || b.source === char.backgroundSource))),
+    [char, backgrounds.value],
+  )
   const sheet = useMemo(
-    () => (char ? buildSheet(char, update, cls, setEdit, (to) => { if (to >= 1 && to <= 20 && to !== (char.level || 1)) setLevelTo(to) }) : null),
-    [char, cls, update],
+    () => (char ? buildSheet(char, update, cls, setEdit, (to) => { if (to >= 1 && to <= 20 && to !== (char.level || 1)) setLevelTo(to) }, bgSkills) : null),
+    [char, cls, update, bgSkills],
   )
 
   if (!char || !sheet) return null
@@ -114,6 +120,7 @@ export function CharacterSheetPage() {
           </div>
 
           <div className="min-w-0">
+            {tab === "Resumo" && <SummaryTab />}
             {tab === "Combate" && <CombatTab />}
             {tab === "Perícias" && <SkillsTab />}
             {tab === "Magias" && isAnyCaster(char) && <SpellsTab />}

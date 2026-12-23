@@ -13,6 +13,17 @@ const ARMOR_PT: Record<string, string> = { LA: "Leve", MA: "Média", HA: "Pesada
 const FORM_KIND: Record<ListKey, FormKind> = { weapons: "weapon", armors: "armor", shields: "shield", items: "item" }
 const bonusN = (v: unknown) => Number(String(v ?? 0).replace("+", "")) || 0
 
+function details(k: ListKey, it: Any): [string, string][] {
+  const out: [string, string][] = []
+  if (k === "armors") out.push(["CA", String((Number(it.ac) || 10) + bonusN(it.bonusAc))], ["Categoria", ARMOR_PT[String(it.type || "").split("|")[0]] || "Leve"])
+  if (k === "shields") out.push(["Bônus de CA", `+${(Number(it.ac) || 2) + bonusN(it.bonusAc)}`])
+  if (it.stealth) out.push(["Furtividade", "desvantagem"])
+  if (it.strength) out.push(["Força mínima", String(it.strength)])
+  if (it.rarity) out.push(["Raridade", String(it.rarity)])
+  out.push(["Peso", it.weight ? `${it.weight} lb` : "sem peso"])
+  return out
+}
+
 function EquipToggle({ on, onClick, label = "Equipada" }: { on: boolean; onClick: () => void; label?: string }) {
   return (
     <button type="button" aria-pressed={on} onClick={onClick}
@@ -27,6 +38,15 @@ export function EquipmentTab() {
   const { char, update } = s
   const [adding, setAdding] = useState<CatalogKind | null>(null)
   const [editing, setEditing] = useState<{ list: ListKey; index: number } | null>(null)
+  const [isEditing, setIsEditing] = useState(false)
+  const show = (list: ListKey, index: number) => { setIsEditing(false); setEditing({ list, index }) }
+  const row = (k: ListKey, item: Any, i: number, testId: string) => (
+    <button key={item.id || `${k}-${item.name}-${i}`} type="button" data-testid={testId} onClick={() => show(k, i)}
+      className="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/5 p-3 text-left">
+      <span className="min-w-0 break-words font-semibold text-fg">{item.name}{Number(item.quantity) > 1 ? ` ×${item.quantity}` : ""}</span>
+      {item.equipped && <span className="shrink-0 text-xs text-accent">✓ Equipada</span>}
+    </button>
+  )
 
   const list = (k: ListKey): Any[] => char[k] || []
   const addTo = (k: ListKey, item: Any) => update({ [k]: [...list(k), item] })
@@ -52,14 +72,7 @@ export function EquipmentTab() {
     <div className="space-y-6">
       <Section title="Armas" action={<AddButton onClick={() => setAdding("weapon")}>+ Adicionar arma</AddButton>}>
         <div className="space-y-2">
-          {list("weapons").map((w, i) => (
-            <AttackRow key={w.id || `${w.name}-${i}`} w={w} extra={
-              <div className="flex shrink-0 flex-col items-end gap-1">
-                <EquipToggle on={!!w.equipped} onClick={() => toggleEquip("weapons", i)} />
-                <button type="button" className="text-xs text-accent underline" onClick={() => setEditing({ list: "weapons", index: i })}>Editar</button>
-              </div>
-            } />
-          ))}
+          {list("weapons").map((w, i) => row("weapons", w, i, "weapon-row"))}
         </div>
       </Section>
 
@@ -67,43 +80,14 @@ export function EquipmentTab() {
         <p className="text-sm text-fg">CA atual: <b data-testid="equip-ac">{s.ac}</b></p>
         {defense.length === 0 && <p className="text-sm text-muted">Nenhuma armadura ou escudo. Sem armadura, a CA é 10 + Destreza.</p>}
         <div className="space-y-2">
-          {defense.map(({ list: k, item, index }) => (
-            <div key={item.id || `${k}-${index}`} data-testid="defense-row" className="min-w-0 space-y-1 rounded-lg border border-white/10 bg-white/5 p-3">
-              <div className="flex min-w-0 items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="break-words font-semibold text-fg">{item.name} <span className="text-xs font-normal text-muted">{k === "shields" ? "Escudo" : "Armadura"}</span></p>
-                  <p className="break-words text-xs text-muted">
-                    {k === "shields" ? `+${(Number(item.ac) || 2) + bonusN(item.bonusAc)} CA` : `CA ${(Number(item.ac) || 10) + bonusN(item.bonusAc)} · ${ARMOR_PT[String(item.type || "").split("|")[0]] || "Leve"}`}
-                    {item.stealth ? " · desv. Furtividade" : ""}{item.strength ? ` · For ${item.strength}` : ""}
-                  </p>
-                </div>
-                <div className="flex shrink-0 flex-col items-end gap-1">
-                  <EquipToggle on={!!item.equipped} onClick={() => toggleEquip(k, index)} />
-                  <button type="button" className="text-xs text-accent underline" onClick={() => setEditing({ list: k, index })}>Editar</button>
-                </div>
-              </div>
-            </div>
-          ))}
+          {defense.map(({ list: k, item, index }) => row(k, item, index, "defense-row"))}
         </div>
       </Section>
 
       <Section title="Itens" action={<AddButton onClick={() => setAdding("item")}>+ Adicionar item</AddButton>}>
         {list("items").length === 0 && <p className="text-sm text-muted">Mochila vazia.</p>}
         <div className="space-y-2">
-          {list("items").map((it, i) => (
-            <div key={it.id || `${it.name}-${i}`} data-testid="item-row" className="flex min-w-0 items-start justify-between gap-2 rounded-lg border border-white/10 bg-white/5 p-3">
-              <div className="min-w-0 flex-1" onClick={() => setEditing({ list: "items", index: i })}>
-                <p className="break-words font-semibold text-fg">{it.name}</p>
-                {it.desc && <p className="break-words text-xs text-muted line-clamp-2">{it.desc}</p>}
-                <p className="text-xs text-muted">{it.weight ? `${it.weight} lb` : "sem peso"}{it.rarity ? ` · ${it.rarity}` : ""}</p>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <Button size="sm" variant="outline" aria-label={`Diminuir ${it.name}`} onClick={(e) => { e.stopPropagation(); setQty(i, (Number(it.quantity) || 1) - 1) }}>−</Button>
-                <span className="w-7 text-center font-mono text-fg" data-testid="item-qty">{Number(it.quantity) || 1}</span>
-                <Button size="sm" variant="outline" aria-label={`Aumentar ${it.name}`} onClick={(e) => { e.stopPropagation(); setQty(i, (Number(it.quantity) || 1) + 1) }}>+</Button>
-              </div>
-            </div>
-          ))}
+          {list("items").map((it, i) => row("items", it, i, "item-row"))}
         </div>
         <p className={`text-xs ${weight > capacity ? "text-danger" : "text-muted"}`} data-testid="weight">Carga: {Math.round(weight * 10) / 10} / {capacity} lb{weight > capacity ? " (sobrecarregado)" : ""}</p>
       </Section>
@@ -128,13 +112,33 @@ export function EquipmentTab() {
       {adding && <AddItemDialog kind={adding} onAdd={addTo} onClose={() => setAdding(null)} />}
 
       {editing && editingItem && (
-        <Modal title={`Editar ${editingItem.name}`} onClose={() => setEditing(null)} wide>
-          {editingItem.desc && <p className="mb-3 whitespace-pre-line break-words text-xs text-muted">{editingItem.desc}</p>}
-          {editing.list === "weapons" && <p className="mb-3 text-xs text-muted">O acerto é calculado a partir do atributo, da proficiência e do bônus mágico.</p>}
-          <ItemForm kind={FORM_KIND[editing.list]} lockKind initial={editingItem} submitLabel="Salvar"
-            onSubmit={(_, item) => { replaceAt(editing.list, editing.index, item); setEditing(null) }}
-            onCancel={() => setEditing(null)}
-            onDelete={editingItem.isDefault ? undefined : () => { removeAt(editing.list, editing.index); setEditing(null) }} />
+        <Modal title={isEditing ? `Editar ${editingItem.name}` : editingItem.name} onClose={() => setEditing(null)} wide>
+          {isEditing ? (
+            <ItemForm kind={FORM_KIND[editing.list]} lockKind initial={editingItem} submitLabel="Salvar"
+              onSubmit={(_, item) => { replaceAt(editing.list, editing.index, item); setIsEditing(false) }}
+              onCancel={() => setIsEditing(false)}
+              onDelete={editingItem.isDefault ? undefined : () => { removeAt(editing.list, editing.index); setEditing(null) }} />
+          ) : (
+            <div className="space-y-3 text-sm text-fg">
+              {details(editing.list, editingItem).map(([label, value]) => (
+                <p key={label} className="break-words"><span className="text-muted">{label}: </span>{value}</p>
+              ))}
+              <p className="whitespace-pre-line break-words">{editingItem.desc || editingItem.notes || "Sem descrição."}</p>
+              {editing.list === "weapons" && <AttackRow w={editingItem} />}
+              {editing.list === "items" ? (
+                <div className="flex items-center gap-2">
+                  <span className="text-muted">Quantidade:</span>
+                  <Button size="sm" variant="outline" aria-label="Diminuir" onClick={() => setQty(editing.index, (Number(editingItem.quantity) || 1) - 1)}>−</Button>
+                  <span className="w-7 text-center font-mono" data-testid="item-qty">{Number(editingItem.quantity) || 1}</span>
+                  <Button size="sm" variant="outline" aria-label="Aumentar" onClick={() => setQty(editing.index, (Number(editingItem.quantity) || 1) + 1)}>+</Button>
+                </div>
+              ) : <EquipToggle on={!!editingItem.equipped} onClick={() => toggleEquip(editing.list, editing.index)} />}
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" onClick={() => setEditing(null)}>Fechar</Button>
+                <Button onClick={() => setIsEditing(true)}>Editar</Button>
+              </div>
+            </div>
+          )}
         </Modal>
       )}
     </div>

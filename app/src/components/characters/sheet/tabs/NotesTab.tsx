@@ -7,7 +7,7 @@ type Note = { id: string; title: string; content: string }
 
 const newNoteId = () => `n_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
 
-const noteList = (char: any): Note[] => (Array.isArray(char.notes) ? char.notes : []).map((n: any) => ({
+const noteList = (char: any): Note[] => (Array.isArray(char.notes) ? char.notes : typeof char.notes === "string" && char.notes ? [{ id: "n_antiga", title: "Anotações", content: char.notes }] : []).map((n: any) => ({
   id: n.id || newNoteId(),
   title: String(n.title || ""),
   content: String(n.content || ""),
@@ -20,8 +20,10 @@ export function NotesTab() {
   const [editingId, setEditingId] = useState<string | null>(null)
 
   const notes = noteList(char)
+  const [viewId, setViewId] = useState<string | null>(null)
+  const viewing = notes.find((n) => n.id === viewId)
 
-  const startAdd = () => { setDraft({ title: "", content: "" }); setOpen("add") }
+  const startAdd = () => { setEditingId(null); setDraft({ title: "", content: "" }); setOpen("add") }
   const startEdit = (id: string) => {
     const n = notes.find((x) => x.id === id)
     if (n) { setDraft({ title: n.title, content: n.content }); setEditingId(id); setOpen({ id }) }
@@ -46,18 +48,19 @@ export function NotesTab() {
       {notes.length === 0 && <p className="text-sm text-muted">Sem notas ainda.</p>}
       <div className="space-y-2">
         {notes.map((n) => (
-          <div key={n.id} className="flex min-w-0 items-start justify-between gap-2 rounded-lg border border-white/10 bg-white/5 p-3">
-            <div className="min-w-0 flex-1" onClick={() => startEdit(n.id)}>
-              <p className="break-words font-semibold text-fg">{n.title || "(sem título)"}</p>
-              {n.content && <p className="break-words text-xs text-muted line-clamp-2">{n.content}</p>}
-            </div>
-            <div className="flex shrink-0 flex-col items-end gap-1">
-              <button type="button" className="text-xs text-accent underline" onClick={(e) => { e.stopPropagation(); startEdit(n.id) }}>Editar</button>
-              <button type="button" className="text-xs text-danger underline" onClick={(e) => { e.stopPropagation(); remove(n.id) }}>Excluir</button>
-            </div>
-          </div>
+          <button key={n.id} type="button" onClick={() => setViewId(n.id)} className="w-full break-words rounded-lg border border-white/10 bg-white/5 p-3 text-left font-semibold text-fg">{n.title || "(sem título)"}</button>
         ))}
       </div>
+
+      {viewing && !open && (
+        <Modal title={viewing.title || "(sem título)"} onClose={() => setViewId(null)} footer={<>
+          <Button variant="outline" onClick={() => { remove(viewing.id); setViewId(null) }}>Excluir</Button>
+          <Button variant="outline" onClick={() => setViewId(null)}>Fechar</Button>
+          <Button onClick={() => startEdit(viewing.id)}>Editar</Button>
+        </>}>
+          <p className="whitespace-pre-wrap break-words text-sm text-fg">{viewing.content || "Sem descrição."}</p>
+        </Modal>
+      )}
 
       {open && (
         <Modal title={editingId ? "Editar nota" : "Nova nota"} onClose={() => setOpen(null)} footer={<>
@@ -70,7 +73,7 @@ export function NotesTab() {
               <input className={FIELD} value={draft.title || ""} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
             </div>
             <div className="space-y-1">
-              <label className="block text-xs text-muted">Conteúdo</label>
+              <label className="block text-xs text-muted">Descrição</label>
               <textarea className={FIELD} rows={4} value={draft.content || ""} onChange={(e) => setDraft({ ...draft, content: e.target.value })} />
             </div>
           </div>

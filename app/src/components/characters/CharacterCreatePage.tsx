@@ -6,7 +6,7 @@ import {
   POINT_BUY_COSTS, POINT_BUY_BUDGET, calcMod, rollAbilityScoreDropLowest, createDefaultCharacter,
 } from "@/data/characters/constants"
 import {
-  abilityOptions, backgroundSkills, entryText, hitPoints, keyOf, languagesOf, loadBackgrounds, loadClasses,
+  abilityOptions, backgroundSkills, entryText, hitPoints, hpBonus, keyOf, languagesOf, loadBackgrounds, loadClasses,
   loadRaces, raceSkills, raceSpeed, useLoad,
 } from "@/data/characters/compendium"
 import { Button } from "@/components/ui/button"
@@ -144,7 +144,7 @@ export function CharacterCreatePage() {
   function finish() {
     const scores = Object.fromEntries(ABILITY_ABVS.map((a) => [a, base(a)]))
     const rawScores = Object.fromEntries(ABILITY_ABVS.map((a) => [a, bonus(a)]))
-    const hp = hitPoints(cls!.name as keyof typeof CLASS_HIT_DICE, 1, scores.con + rawScores.con)
+    const hp = hitPoints(cls!.name as keyof typeof CLASS_HIT_DICE, 1, scores.con + rawScores.con) + hpBonus({ race, className: cls!.name, subclass: subclass?.name }, 1)
     const char = CharactersStore.save({
       ...createDefaultCharacter(),
       name: name.trim(), playerName, alignment, race,
@@ -282,7 +282,7 @@ export function CharacterCreatePage() {
         {skillDef && <p className="text-sm text-muted">Escolha {skillDef.count} perícias ({chosen.length}/{skillDef.count})</p>}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           {skillDef?.skills.map((s) => (
-            <Button key={s} size="sm" disabled={fromBg.includes(s)} variant={chosen.includes(s) || fromBg.includes(s) ? "primary" : "outline"}
+            <Button key={s} size="sm" disabled={fromBg.includes(s) || fromRace.includes(s)} variant={chosen.includes(s) || fromBg.includes(s) || fromRace.includes(s) ? "primary" : "outline"}
               onClick={() => setSkills(chosen.includes(s) ? chosen.filter((x) => x !== s) : chosen.length < skillDef.count ? [...chosen, s] : chosen)}>
               {SKILL_KEY_TO_PT[s] || s}
             </Button>

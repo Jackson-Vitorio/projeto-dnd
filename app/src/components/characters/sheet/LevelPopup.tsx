@@ -2,7 +2,7 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { EntryRenderer } from "@/components/data/EntryRenderer"
 import { CLASS_HIT_DICE, calcMod, calcProfBonus } from "@/data/characters/constants"
-import { hitPoints, keyOf } from "@/data/characters/compendium"
+import { hitPoints, hpBonus, keyOf } from "@/data/characters/compendium"
 import { Modal } from "./ui"
 import { signed, type Any } from "./calc"
 import type { Sheet } from "./context"
@@ -23,7 +23,7 @@ export function LevelPopup({ to, sheet, onClose }: { to: number; sheet: Sheet; o
   const avgGain = Math.floor(hd / 2) + 1 + conMod
 
   const confirm = () => {
-    const nextMax = hitPoints(char.className, to, sheet.score("con"))
+    const nextMax = hitPoints(char.className, to, sheet.score("con")) + hpBonus({ ...char, subclass: sub?.name || char.subclass }, to)
     const hasOverride = char.hp?.maxOverride !== undefined
     const delta = hasOverride ? 0 : nextMax - sheet.hpMaxComputed
     const cap = hasOverride ? Number(char.hp.maxOverride) : nextMax

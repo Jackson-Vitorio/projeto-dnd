@@ -257,6 +257,14 @@ export function languagesOf(...sources: (Any | null | undefined)[]): string[] {
   return [...new Set(sources.flatMap((s) => fixedProficiencies(s?.languageProficiencies)))]
 }
 
+const isDraconic = (char: Any) => char.className === "Sorcerer" && /draconic|dracônic/i.test(String(char.subclass || ""))
+
+/** PV extra por nível: Anão da Colina e Feitiçaria Dracônica. */
+export function hpBonus(char: Any, level: number): number {
+  const hill = /dwarf \(hill\)|anão \(colina\)/i.test(String(char.race?.name || ""))
+  return ((hill ? 1 : 0) + (isDraconic(char) ? 1 : 0)) * level
+}
+
 export function hitPoints(className: string, level: number, con: number): number {
   const hd = CLASS_HIT_DICE[className as keyof typeof CLASS_HIT_DICE] || 8
   const mod = calcMod(con)
@@ -285,23 +293,37 @@ export function armorClass(char: Any): number {
   const dex = calcMod(totalScore(char, "dex"))
   const armor = (char.armors || []).find((a: Any) => a?.equipped)
   const shield = (char.shields || []).find((s: Any) => s?.equipped)
+  const race = String(char.race?.baseName || char.race?.name || "")
+  const con = calcMod(totalScore(char, "con"))
+  const shieldAc = shield ? (Number(shield.ac) || 2) + bonusNum(shield.bonusAc) : 0
+  const racial = race === "Warforged" ? 1 : 0
+  if (race === "Tortle") return 17 + shieldAc
   let ac: number
   if (armor) {
     const type = String(armor.type || "").split("|")[0]
     const dexBonus = type === "HA" ? 0 : type === "MA" ? Math.min(2, dex) : dex
     ac = (Number(armor.ac) || 10) + bonusNum(armor.bonusAc) + dexBonus
   } else {
-    ac = 10 + dex
+    // Sem armadura: vale a melhor fórmula disponível.
+    const options = [10 + dex]
+    if (["Lizardfolk", "Autognome", "Thri-kreen"].includes(race)) options.push(13 + dex)
+    if (race === "Loxodon") options.push(12 + con)
+    if (char.className === "Barbarian") options.push(10 + dex + con)
+    if (char.className === "Monk" && !shield) options.push(10 + dex + calcMod(totalScore(char, "wis")))
+    if (isDraconic(char)) {
+      if (char.classSource !== "XPHB") options.push(13 + dex)
+      else if ((char.level || 1) >= 3) options.push(10 + dex + calcMod(totalScore(char, "cha")))
+    }
+    ac = Math.max(...options)
   }
-  if (shield) ac += (Number(shield.ac) || 2) + bonusNum(shield.bonusAc)
-  return ac
+  return ac + shieldAc + racial
 }
 
 /** PV máximo: valor definido pelo usuário (hp.maxOverride) ou o calculado pela classe/nível/Con. */
 export function maxHp(char: Any): number {
   const override = Number(char.hp?.maxOverride)
   if (Number.isFinite(override) && override > 0) return override
-  return hitPoints(char.className, char.level || 1, totalScore(char, "con"))
+  return hitPoints(char.className, char.level || 1, totalScore(char, "con")) + hpBonus(char, char.level || 1)
 }
 
 const FULL_SLOTS = [

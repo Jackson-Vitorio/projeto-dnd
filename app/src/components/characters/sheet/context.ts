@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react"
 import { calcMod, calcProfBonus, CLASS_SAVES, SKILL_KEY_TO_PT } from "@/data/characters/constants"
-import { armorClass, hitPoints, hpBonus, maxHp, raceSkills, totalScore } from "@/data/characters/compendium"
+import { armorClass, hitPoints, hasBonus, hpBonus, maxHp, raceSkills, totalScore } from "@/data/characters/compendium"
 import { resolveField, type Any } from "./calc"
 
 export interface EditSpec {
@@ -74,7 +74,9 @@ export function buildSheet(char: Any, update: (patch: Any) => void, cls: Any | n
     skillBonus: (s) => skillBonusWith(s.abil, isProf(s.name), isExpert(s.name)),
     ac: Number(acField.value) || ac,
     acComputed: ac,
-    init: mod("dex") + (char.className === "Bard" && level >= 2 ? Math.floor(prof / 2) : 0),
+    init: mod("dex") + (hasBonus(char, "alert14") ? 5 : 0) + (hasBonus(char, "alert24") ? prof : 0)
+      // Pau pra Toda Obra não soma com o Alerta 2024, que já dá proficiência.
+      + (char.className === "Bard" && level >= 2 && !hasBonus(char, "alert24") ? Math.floor(prof / 2) : 0),
     hp, hpMax, hpMaxComputed,
     field: (field, computed) => resolveField(char.manualEdits, field, computed),
     openEdit, openLevel,

@@ -7,7 +7,7 @@ import {
 } from "@/data/characters/constants"
 import {
   abilityOptions, backgroundSkills, entryText, hitPoints, hpBonus, keyOf, languagesOf, loadBackgrounds, loadClasses,
-  loadRaces, raceSkills, raceSpeed, useLoad,
+  loadRaces, raceSkills, raceSpeed, skillChoices, useLoad,
 } from "@/data/characters/compendium"
 import { Button } from "@/components/ui/button"
 
@@ -104,6 +104,8 @@ export function CharacterCreatePage() {
   const [raceMode, setRaceMode] = useState(0)
   const [bgMode, setBgMode] = useState(0)
   const [skills, setSkills] = useState<string[]>([])
+  const [raceSk, setRaceSk] = useState<string[]>([])
+  const [bgSk, setBgSk] = useState<string[]>([])
   const [extraChoices, setExtraChoices] = useState<Record<string, string>>({})
 
   const pool = method === "standard" ? STANDARD_ARRAY : rolls
@@ -118,7 +120,26 @@ export function CharacterCreatePage() {
   const skillDef = cls ? CLASS_SKILLS[cls.name] : null
   const fromBg = backgroundSkills(background)
   const fromRace = raceSkills(race)
-  const chosen = skills.filter((s) => skillDef?.skills.includes(s) && !fromBg.includes(s) && !fromRace.includes(s))
+  const fixedSk = [...fromBg, ...fromRace]
+  const raceOpt = skillChoices(race)
+  const bgOpt = skillChoices(background)
+  const racePicked = raceSk.filter((s) => raceOpt?.from.includes(s) && !fixedSk.includes(s))
+  const bgPicked = bgSk.filter((s) => bgOpt?.from.includes(s) && !fixedSk.includes(s) && !racePicked.includes(s))
+  const originSk = [...fixedSk, ...racePicked, ...bgPicked]
+  const chosen = skills.filter((s) => skillDef?.skills.includes(s) && !originSk.includes(s))
+  const originPicker = (title: string, opt: ReturnType<typeof skillChoices>, picked: string[], set: (v: string[]) => void) => opt && (
+    <div className="space-y-2">
+      <p className="text-sm text-muted">{title}: escolha {opt.count} ({picked.length}/{opt.count})</p>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        {opt.from.map((s) => (
+          <Button key={s} size="sm" variant={picked.includes(s) ? "primary" : "outline"} disabled={!picked.includes(s) && originSk.includes(s)}
+            onClick={() => set(picked.includes(s) ? picked.filter((x) => x !== s) : picked.length < opt.count ? [...picked, s] : picked)}>
+            {SKILL_KEY_TO_PT[s]}
+          </Button>
+        ))}
+      </div>
+    </div>
+  )
   const loadError = races.error || classes.error || backgrounds.error
 
   const [formError, setFormError] = useState("")
@@ -154,7 +175,7 @@ export function CharacterCreatePage() {
       extraChoices,
       speed: raceSpeed(race),
       hp: { max: hp, current: hp, temp: 0 },
-      proficiencies: [...new Set([...chosen, ...fromBg, ...fromRace])],
+      proficiencies: [...new Set([...chosen, ...originSk])],
       languages: languagesOf(race, background),
       inventory: [],
     })
@@ -218,7 +239,7 @@ export function CharacterCreatePage() {
       </div>)}
 
       {step === 1 && (<div className="space-y-3">
-        <PickerGrouped label="Raça" list={races.value} value={race} onPick={(v) => { setRace(v); setRaceChoices([]); setRaceMode(0) }} />
+        <PickerGrouped label="Raça" list={races.value} value={race} onPick={(v) => { setRace(v); setRaceChoices([]); setRaceMode(0); setRaceSk([]) }} />
         {race && <p className="text-sm text-fg">Deslocamento: {raceSpeed(race)} pés</p>}
         <Details entries={race?.entries} />
       </div>)}
@@ -230,7 +251,7 @@ export function CharacterCreatePage() {
       </div>)}
 
       {step === 3 && (<div className="space-y-3">
-        <PickerGrouped label="Antecedente" list={backgrounds.value} value={background} onPick={(v) => { setBackground(v); setBgChoices([]); setBgMode(0) }} />
+        <PickerGrouped label="Antecedente" list={backgrounds.value} value={background} onPick={(v) => { setBackground(v); setBgChoices([]); setBgMode(0); setBgSk([]) }} />
         <Details entries={background?.entries} />
       </div>)}
 
@@ -282,12 +303,15 @@ export function CharacterCreatePage() {
         {skillDef && <p className="text-sm text-muted">Escolha {skillDef.count} perícias ({chosen.length}/{skillDef.count})</p>}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           {skillDef?.skills.map((s) => (
-            <Button key={s} size="sm" disabled={fromBg.includes(s) || fromRace.includes(s)} variant={chosen.includes(s) || fromBg.includes(s) || fromRace.includes(s) ? "primary" : "outline"}
+            <Button key={s} size="sm" disabled={originSk.includes(s)} variant={chosen.includes(s) || originSk.includes(s) ? "primary" : "outline"}
               onClick={() => setSkills(chosen.includes(s) ? chosen.filter((x) => x !== s) : chosen.length < skillDef.count ? [...chosen, s] : chosen)}>
               {SKILL_KEY_TO_PT[s] || s}
             </Button>
           ))}
         </div>
+        {originPicker("Raça", raceOpt, racePicked, setRaceSk)}
+        {originPicker("Antecedente", bgOpt, bgPicked, setBgSk)}
+        {fromRace.length > 0 && <p className="text-xs text-muted">Da raça: {fromRace.map((s) => SKILL_KEY_TO_PT[s]).join(", ")}</p>}
         {fromBg.length > 0 && <p className="text-xs text-muted">Do antecedente: {fromBg.map((s) => SKILL_KEY_TO_PT[s]).join(", ")}</p>}
       </div>)}
 

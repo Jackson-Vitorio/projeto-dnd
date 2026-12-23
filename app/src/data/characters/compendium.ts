@@ -253,6 +253,26 @@ export function raceSkills(race: Any | null | undefined): string[] {
   return Object.keys(SKILL_KEY_TO_PT).filter((k) => wanted.includes(k.toLowerCase()))
 }
 
+// Os nomes em "choose" vieram de tradução automática.
+const SKILL_ALIASES: Record<string, string> = {
+  "acrobacias": "Acrobatics", "manejo de animais": "Animal Handling", "arcano": "Arcana", "atletismo": "Athletics",
+  "engano": "Deception", "história": "History", "visão": "Insight", "intimidação": "Intimidation",
+  "investigação": "Investigation", "remédio": "Medicine", "natureza": "Nature", "percepção": "Perception",
+  "desempenho": "Performance", "persuasão": "Persuasion", "religião": "Religion", "prestidigitação": "Sleight of Hand",
+  "furtivo": "Stealth", "sobrevivência": "Survival",
+}
+
+/** Perícias que a raça ou o antecedente mandam ESCOLHER. */
+export function skillChoices(source: Any | null | undefined): { count: number; from: string[] } | null {
+  const all = Object.keys(SKILL_KEY_TO_PT)
+  const entry = (source?.skillProficiencies || []).find((e: Any) => e?.choose || e?.any)
+  if (!entry) return null
+  if (entry.any) return { count: Number(entry.any), from: all }
+  const wanted: string[] = (entry.choose.from || []).map((n: string) => SKILL_ALIASES[n] || n)
+  const from = all.filter((k) => wanted.includes(k) || wanted.includes(k.toLowerCase()))
+  return { count: Number(entry.choose.count) || 1, from: from.length ? from : all }
+}
+
 export function languagesOf(...sources: (Any | null | undefined)[]): string[] {
   return [...new Set(sources.flatMap((s) => fixedProficiencies(s?.languageProficiencies)))]
 }
@@ -260,9 +280,11 @@ export function languagesOf(...sources: (Any | null | undefined)[]): string[] {
 const isDraconic = (char: Any) => char.className === "Sorcerer" && /draconic|dracônic/i.test(String(char.subclass || ""))
 
 /** PV extra por nível: Anão da Colina e Feitiçaria Dracônica. */
+export const hasBonus = (char: Any, id: string): boolean => (char.bonusFlags || []).includes(id)
+
 export function hpBonus(char: Any, level: number): number {
   const hill = /dwarf \(hill\)|anão \(colina\)/i.test(String(char.race?.name || ""))
-  return ((hill ? 1 : 0) + (isDraconic(char) ? 1 : 0)) * level
+  return ((hill ? 1 : 0) + (isDraconic(char) ? 1 : 0) + (hasBonus(char, "tough") ? 2 : 0)) * level
 }
 
 export function hitPoints(className: string, level: number, con: number): number {
@@ -316,7 +338,7 @@ export function armorClass(char: Any): number {
     }
     ac = Math.max(...options)
   }
-  return ac + shieldAc + racial
+  return ac + shieldAc + racial + (armor && hasBonus(char, "defense") ? 1 : 0)
 }
 
 /** PV máximo: valor definido pelo usuário (hp.maxOverride) ou o calculado pela classe/nível/Con. */

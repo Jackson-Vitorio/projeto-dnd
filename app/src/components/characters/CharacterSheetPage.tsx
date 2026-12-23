@@ -15,9 +15,8 @@ import { FeaturesTab } from "./sheet/tabs/FeaturesTab"
 import { NotesTab } from "./sheet/tabs/NotesTab"
 import { SkillsTab } from "./sheet/tabs/SkillsTab"
 import { SpellsTab } from "./sheet/tabs/SpellsTab"
-import { SummaryTab } from "./sheet/tabs/SummaryTab"
 
-const TABS = ["Combate", "Resumo", "Perícias", "Magias", "Características", "Equipamento", "Notas"] as const
+const TABS = ["Combate", "Perícias", "Magias", "Características", "Equipamento", "Notas"] as const
 type Tab = (typeof TABS)[number]
 
 function RollHistory() {
@@ -107,7 +106,7 @@ export function CharacterSheetPage() {
 
           <RollHistory />
 
-          <div role="tablist" className="grid grid-cols-4 gap-1">
+          <div role="tablist" className="grid grid-cols-3 gap-1">
             {tabs.map((t) => (
               <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
                 className={`min-w-0 break-words rounded-lg px-1 py-2 text-xs font-medium transition-colors sm:text-sm ${tab === t ? "bg-accent text-white" : "bg-white/5 text-fg hover:bg-white/10"}`}>{t}</button>
@@ -116,7 +115,6 @@ export function CharacterSheetPage() {
 
           <div className="min-w-0">
             {tab === "Combate" && <CombatTab />}
-            {tab === "Resumo" && <SummaryTab />}
             {tab === "Perícias" && <SkillsTab />}
             {tab === "Magias" && isAnyCaster(char) && <SpellsTab />}
             {tab === "Características" && <FeaturesTab />}

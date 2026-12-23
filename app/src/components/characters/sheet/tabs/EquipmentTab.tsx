@@ -91,16 +91,16 @@ export function EquipmentTab() {
         {list("items").length === 0 && <p className="text-sm text-muted">Mochila vazia.</p>}
         <div className="space-y-2">
           {list("items").map((it, i) => (
-            <div key={it.id || `${it.name}-${i}`} data-testid="item-row" className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/5 p-3">
-              <div className="min-w-0">
+            <div key={it.id || `${it.name}-${i}`} data-testid="item-row" className="flex min-w-0 items-start justify-between gap-2 rounded-lg border border-white/10 bg-white/5 p-3">
+              <div className="min-w-0 flex-1" onClick={() => setEditing({ list: "items", index: i })}>
                 <p className="break-words font-semibold text-fg">{it.name}</p>
+                {it.desc && <p className="break-words text-xs text-muted line-clamp-2">{it.desc}</p>}
                 <p className="text-xs text-muted">{it.weight ? `${it.weight} lb` : "sem peso"}{it.rarity ? ` · ${it.rarity}` : ""}</p>
-                <button type="button" className="text-xs text-accent underline" onClick={() => setEditing({ list: "items", index: i })}>Editar</button>
               </div>
               <div className="flex shrink-0 items-center gap-1">
-                <Button size="sm" variant="outline" aria-label={`Diminuir ${it.name}`} onClick={() => setQty(i, (Number(it.quantity) || 1) - 1)}>−</Button>
+                <Button size="sm" variant="outline" aria-label={`Diminuir ${it.name}`} onClick={(e) => { e.stopPropagation(); setQty(i, (Number(it.quantity) || 1) - 1) }}>−</Button>
                 <span className="w-7 text-center font-mono text-fg" data-testid="item-qty">{Number(it.quantity) || 1}</span>
-                <Button size="sm" variant="outline" aria-label={`Aumentar ${it.name}`} onClick={() => setQty(i, (Number(it.quantity) || 1) + 1)}>+</Button>
+                <Button size="sm" variant="outline" aria-label={`Aumentar ${it.name}`} onClick={(e) => { e.stopPropagation(); setQty(i, (Number(it.quantity) || 1) + 1) }}>+</Button>
               </div>
             </div>
           ))}

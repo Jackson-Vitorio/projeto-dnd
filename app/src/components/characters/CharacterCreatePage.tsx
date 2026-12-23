@@ -7,7 +7,7 @@ import {
 } from "@/data/characters/constants"
 import {
   abilityOptions, backgroundSkills, entryText, hitPoints, keyOf, languagesOf, loadBackgrounds, loadClasses,
-  loadRaces, raceSpeed, useLoad,
+  loadRaces, raceSkills, raceSpeed, useLoad,
 } from "@/data/characters/compendium"
 import { Button } from "@/components/ui/button"
 
@@ -117,7 +117,8 @@ export function CharacterCreatePage() {
   const spent = ABILITY_ABVS.reduce((sum, a) => sum + POINT_BUY_COSTS[bought[a]], 0)
   const skillDef = cls ? CLASS_SKILLS[cls.name] : null
   const fromBg = backgroundSkills(background)
-  const chosen = skills.filter((s) => skillDef?.skills.includes(s) && !fromBg.includes(s))
+  const fromRace = raceSkills(race)
+  const chosen = skills.filter((s) => skillDef?.skills.includes(s) && !fromBg.includes(s) && !fromRace.includes(s))
   const loadError = races.error || classes.error || backgrounds.error
 
   const [formError, setFormError] = useState("")
@@ -153,7 +154,7 @@ export function CharacterCreatePage() {
       extraChoices,
       speed: raceSpeed(race),
       hp: { max: hp, current: hp, temp: 0 },
-      proficiencies: [...new Set([...chosen, ...fromBg])],
+      proficiencies: [...new Set([...chosen, ...fromBg, ...fromRace])],
       languages: languagesOf(race, background),
       inventory: [],
     })

@@ -231,12 +231,25 @@ export function raceSpeed(race: Any | null | undefined): number {
 }
 
 export function fixedProficiencies(list: Any[] | undefined): string[] {
-  return Object.keys(list?.[0] || {}).filter((k) => list![0][k] === true)
+  const out: string[] = []
+  for (const entry of (list || [])) {
+    if (!entry || typeof entry !== "object") continue
+    for (const [k, v] of Object.entries(entry)) {
+      if (v === true) out.push(k)
+    }
+  }
+  return out
 }
 
 /** Perícias do antecedente em inglês, no mesmo formato das de classe. */
 export function backgroundSkills(bg: Any | null | undefined): string[] {
   const wanted = fixedProficiencies(bg?.skillProficiencies)
+  return Object.keys(SKILL_KEY_TO_PT).filter((k) => wanted.includes(k.toLowerCase()))
+}
+
+/** Perícias fixas da raça em inglês, no mesmo formato das de classe. */
+export function raceSkills(race: Any | null | undefined): string[] {
+  const wanted = fixedProficiencies(race?.skillProficiencies)
   return Object.keys(SKILL_KEY_TO_PT).filter((k) => wanted.includes(k.toLowerCase()))
 }
 
